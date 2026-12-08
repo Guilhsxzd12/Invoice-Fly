@@ -1,6 +1,6 @@
 import { connectWorkspace, mergeSnapshots } from './sync.js';
 import { url, publishableKey } from './supabase-config.js';
-import { asCents, brands, channels, decimal, initialRates, MARKUP, money, packaging, rateFor, suggest, totals } from './finance.js';
+import { asCents, brands, channels, decimal, initialRates, MARKUP, money, packaging, productPackaging, catalogPrice, rateFor, totals } from './finance.js';
 
 const key = 'videira-gestao-v1';
 const initial = {
@@ -21,8 +21,9 @@ function loadWorkspace(storageKey) {
   }
 }
 const app = document.querySelector('#app');
+const accountPanel = document.querySelector('#account');
 const doc = document.querySelector('#documento');
-const names = {inicio:'Início', orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Ferramentas'};
+const names = {inicio:'Início', orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Configurações'};
 const methods = {credito:'Crédito', debito:'Débito', boleto:'Boleto', pix:'Pix', dinheiro:'Dinheiro'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
@@ -49,6 +50,7 @@ const icons = {
   clientes:'<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
   config:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
   search:'<circle cx="10" cy="10" r="5"/><path d="m14 14 5 5"/>',
+  freight:'<path d="M3 5h12v12H3zm12 5h3l3 3v4h-6M5 17a2 2 0 1 0 4 0m6 0a2 2 0 1 0 4 0"/>',
   calendar:'<rect x="4" y="6" width="16" height="15" rx="3"/><path d="M8 3v6m8-6v6M4 11h16"/>',
   sort:'<path d="M8 19V5L4 9m12-4v14l4-4"/>'
 };
@@ -82,7 +84,7 @@ function empty(title, description) {
 function form(title, fields, action = 'Salvar') {
   app.innerHTML = header(title, '<button data-action="back">Voltar</button>') +
     `<form class="card"><div class="grid">${fields}</div><div id="details" class="details" aria-live="polite"></div>
-    <div class="actions"><button class="primary" type="submit">${action}</button></div></form>`;
+    <div class="actions form-actions"><button class="primary" type="submit">${action}</button></div></form>`;
   return app.querySelector('form');
 }
 function searchBar(dates = false) {
@@ -139,9 +141,12 @@ function drawResults() {
     const isProduct = page === 'produtos';
     const entries = db[isProduct ? 'products' : 'clients'].filter(entry => matches(entry.name))
       .sort((a,b) => (descending ? -1 : 1) * a.name.localeCompare(b.name,'pt-BR'));
-    results.innerHTML = entries.map(entry => `<section class="card row">
-      <div><h2>${escape(entry.name)}</h2><small>${escape(isProduct ? money(entry.price) : entry.phone || entry.email)}</small></div>
-      <button data-action="edit" data-id="${entry.id}">Editar</button></section>`).join('') ||
+    results.innerHTML = entries.map(entry => `<section class="card catalog-entry">
+      <span class="tool-icon">${icon(page)}</span><div><h2>${escape(entry.name)}</h2>
+      <small>${escape(isProduct ? [entry.volume && entry.volume + ' mL',entry.region,entry.supplier].filter(Boolean).join(' · ') : entry.phone || entry.email)}</small>
+      ${isProduct ? `<small>Custo ${money(entry.cost)}</small>` : ''}</div>
+      <div class="catalog-end">${isProduct ? `<strong>${money(entry.price)}</strong>` : ''}
+      <button data-action="edit" data-id="${escape(entry.id)}">Editar</button></div></section>`).join('') ||
       listEmpty(filter ? 'Nenhum resultado' : isProduct ? 'Ainda sem produtos' : 'Ainda sem clientes',
         filter ? 'Tente buscar por outro nome.' : isProduct ? 'Adicione um produto para usar nos seus orçamentos.' : 'Adicione um cliente para usar nos seus orçamentos e pedidos.');
     return;
@@ -182,46 +187,69 @@ function client(entry = {}) {
   };
 }
 function product(entry = {}) {
-  const fields = input('Nome do produto','name',entry.name,'required maxlength="150"') +
-    input('Descrição','description',entry.description) +
-    number('Custo da garrafa em R$','cost',decimal(entry.cost),'required') +
-    number('Preço de venda em R$','price',decimal(entry.price),'required') + payment(entry.reference);
-  const editor = form(entry.id ? 'Editar produto' : 'Novo produto', fields);
-  const details = editor.querySelector('#details');
+  const hasDetails = ['tax','packaging','volume','region','supplier'].some(key => entry[key] != null && entry[key] !== '');
+  const fields = '<div class="wide product-name">' +
+    input('Nome do produto','name',entry.name,'required maxlength="150"') + '</div>' +
+    number('Preço de custo (R$)','cost',decimal(entry.cost),'required inputmode="decimal"') +
+    number('Preço de venda (R$)','price',decimal(entry.price),'required inputmode="decimal"') +
+    `<div id="pricing" class="wide pricing" aria-live="polite"></div>
+    <details class="wide product-details"${hasDetails ? ' open' : ''}><summary>Detalhes do produto</summary><div class="grid">
+    ${number('Imposto por unidade (R$)','tax',decimal(entry.tax),'inputmode="decimal"')}
+    ${number('Embalagem por unidade (R$)','packaging',decimal(entry.packaging),'inputmode="decimal"')}
+    ${input('Volume (mL)','volume',entry.volume,'type="number" min="1" step="1" inputmode="numeric"')}
+    ${input('Região','region',entry.region,'maxlength="100"')}
+    ${input('Fornecedor','supplier',entry.supplier,'maxlength="150"')}</div></details>`;
+  const editor = form(entry.id ? 'Editar produto' : 'Novo produto', fields, 'Salvar produto');
+  const pricing = editor.querySelector('#pricing');
+  editor.classList.add('product-editor');
+  function optionalMoney(value) { return value === '' ? null : asCents(value); }
   function recommendation() {
     const data = values(editor);
-    const pack = packaging(db.settings);
-    const rate = rateFor(db.rates,data);
-    const minimum = data.cost && pack != null ? suggest(asCents(data.cost) + pack,rate) : null;
-    details.innerHTML = minimum == null
-      ? `<p class="notice">${pack == null ? 'Configure as medidas e o custo da embalagem para validar o markup.' : 'Preencha o custo e escolha uma taxa cadastrada.'}</p>`
-      : `<p>Embalagem por garrafa <strong>${money(pack)}</strong></p>
-      <p>Preço mínimo com markup de ${MARKUP}% <strong>${money(minimum)}</strong></p>
-      <p><button type="button" id="use-price">Usar preço sugerido</button></p>`;
-    editor.querySelector('#use-price')?.addEventListener('click', () => { editor.elements.price.value = decimal(minimum); });
+    const pack = productPackaging({packaging:optionalMoney(data.packaging)},db.settings);
+    const minimum = data.cost === '' ? null :
+      catalogPrice(asCents(data.cost) + (optionalMoney(data.tax) ?? db.settings.defaultTax ?? 0) + (pack ?? 0),db.rates);
+    pricing.innerHTML = `<div><span>Preço mínimo sugerido</span><strong>${minimum == null ? '—' : money(minimum)}</strong></div>
+      ${minimum == null ? '' : '<button type="button" id="use-price">Aplicar preço</button>'}
+      <small>Markup de ${MARKUP}% com a maior cobrança de pagamento cadastrada.
+      ${pack == null ? 'Embalagem ainda sem valor.' : `Embalagem considerada: ${money(pack)}.`}
+      ${db.settings.defaultTax != null && data.tax === '' ? `Imposto padrão: ${money(db.settings.defaultTax)}.` : ''}</small>`;
+    pricing.querySelector('#use-price')?.addEventListener('click',() => {
+      editor.elements.price.value = decimal(minimum);
+      editor.elements.price.focus();
+    });
     return minimum;
   }
-  editor.addEventListener('input',recommendation);
+  editor.addEventListener('input',event => {
+    if (['cost','tax','packaging'].includes(event.target.name)) recommendation();
+  });
   recommendation();
   editor.onsubmit = event => {
     event.preventDefault();
     const data = values(editor);
     const minimum = recommendation();
     if (!data.name.trim()) return alert('Informe o nome do produto.');
-    if (minimum == null || asCents(data.price) < minimum) return alert('Informe um preço que atenda ao markup mínimo de 25%.');
-    Object.assign(entry, {name:data.name.trim(),description:data.description,cost:asCents(data.cost),
-      price:asCents(data.price),reference:{channel:data.channel,brand:data.brand,method:data.method,installments:Number(data.installments)}});
-    if (!entry.id) db.products.push(Object.assign(entry,{id:id()}));
-    else db.products = db.products.map(current => current.id === entry.id ? entry : current);
+    if (minimum == null || asCents(data.price) < minimum) return alert('Use um preço que cubra o markup mínimo de 25%.');
+    const product = {...entry,name:data.name.trim(),cost:asCents(data.cost),price:asCents(data.price),
+      tax:optionalMoney(data.tax),packaging:optionalMoney(data.packaging),volume:data.volume ? Number(data.volume) : null,
+      region:data.region.trim(),supplier:data.supplier.trim()};
+    delete product.reference;
+    if (entry.id) db.products = db.products.map(current => current.id === entry.id ? product : current);
+    else db.products.push({...product,id:id()});
     save();
     show();
   };
 }
 function transaction() {
   if (!db.clients.length || !db.products.length) {
+    const shortcuts = [
+      ['clientes','Cadastrar cliente',db.clients.length],
+      ['produtos','Cadastrar produto',db.products.length]
+    ];
     app.innerHTML = header(page === 'orcamentos' ? 'Novo orçamento' : 'Novo pedido', '<button data-action="back">Voltar</button>') +
-      empty('Cadastre um cliente e um produto', 'Você poderá reutilizar esses dados em seus registros.') +
-      '<div class="actions"><a href="#clientes">Clientes</a><a href="#produtos">Produtos</a></div>';
+      `<section class="card prerequisites"><h2>Antes de começar</h2><p>Você precisa de um cliente e um produto para continuar.</p>
+      ${shortcuts.filter(([, ,count]) => !count).map(([key,label]) =>
+        `<a href="#${key}"><span class="tool-icon">${icon(key)}</span><strong>${label}</strong><span aria-hidden="true">›</span></a>`
+      ).join('')}</section>`;
     return;
   }
   const quote = page === 'orcamentos';
@@ -231,6 +259,7 @@ function transaction() {
     '<section class="wide"><h2 class="form-title">Produtos</h2><div id="items"></div><button type="button" id="add-item">+ Produto</button></section>' +
     number('Desconto em R$','discount','0.00') + input('Transportadora ou serviço','carrier','', 'placeholder="Frenet, Correios…"') +
     number('Custo do frete em R$','shippingCost','0.00') + number('Frete cobrado em R$','shipping','0.00') +
+    (db.settings.localFreight ? '<div class="wide"><button type="button" id="apply-freight">Aplicar frete local</button></div>' : '') +
     payment() + input('Link Stone (opcional)','paymentLink','','type="url"') +
     '<label class="wide">Observações<textarea name="notes"></textarea></label>';
   const editor = form(quote ? 'Novo orçamento' : 'Registrar pedido', fields,quote ? 'Salvar orçamento' : 'Salvar pedido');
@@ -246,10 +275,10 @@ function transaction() {
   }
   function collect() {
     const data = values(editor);
-    const pack = packaging(db.settings);
     const items = [...list.children].map(row => {
       const item = db.products.find(entry => entry.id === row.querySelector('select').value);
-      return {name:item.name,description:item.description,cost:item.cost,price:item.price,packaging:pack,quantity:Number(row.querySelector('input').value)};
+      return {name:item.name,description:item.description,cost:item.cost,price:item.price,
+        packaging:productPackaging(item,db.settings) ?? 0,tax:item.tax ?? db.settings.defaultTax ?? 0,quantity:Number(row.querySelector('input').value)};
     });
     const { logo, company, companyTaxId, companyAddress, companyContact } = db.settings;
     return {...data, items, client:{...db.clients.find(entry => entry.id === data.clientId)},
@@ -266,6 +295,13 @@ function transaction() {
       (total.result == null ? '' : `<p>Resultado estimado ${money(total.result)}${total.markup == null ? '' : ` · Markup ${total.markup.toFixed(2).replace('.',',')}%`}</p>`) +
       (total.markup != null && total.markup < MARKUP ? '<p class="notice">Markup abaixo de 25%.</p>' : '');
   }
+  editor.querySelector('#apply-freight')?.addEventListener('click',() => {
+    const {label,cost,price} = db.settings.localFreight;
+    editor.elements.carrier.value = label;
+    editor.elements.shippingCost.value = decimal(cost);
+    editor.elements.shipping.value = decimal(price);
+    refresh();
+  });
   editor.querySelector('#add-item').onclick = () => {line(); refresh();};
   editor.addEventListener('input',refresh);
   line();
@@ -288,24 +324,49 @@ function transaction() {
     show();
   };
 }
-const settingsSections = [
-  ['company','Empresa e embalagem','Dados da Videira, logo e custo por garrafa','produtos'],
-  ['rate','Taxas de pagamento','Stone, bandeiras e parcelamento','pedidos'],
-  ['das','DAS do MEI','Valor da guia por competência','orcamentos']
+const settingsGroups = [
+  ['Empresa',[
+    ['company','Dados da empresa','Cadastro e logo do orçamento','produtos']
+  ]],
+  ['Custos e operação',[
+    ['rate','Pagamentos','Taxas da Stone por modalidade','pedidos'],
+    ['freight','Frete local','Valores padrão para entregas locais','freight'],
+    ['pack','Embalagem','Custo por unidade e materiais','produtos'],
+    ['das','Impostos','DAS por competência e imposto por unidade','orcamentos']
+  ]],
+  ['Acesso',[
+    ['account','Conta','Sincronização, cópia e sessão','clientes']
+  ]]
 ];
 let activeSettings = '';
 function settings() {
   const settings = db.settings;
-  const section = settingsSections.find(([key]) => key === activeSettings);
-  app.innerHTML = header(section?.[1] ?? 'Ferramentas', section ? '<button data-action="settings-back">Voltar</button>' : '') + (section ? '' :
-    `<div class="settings-menu">${settingsSections.map(([key,title,description,symbol]) =>
-      `<button class="tool-row" data-action="settings-open" data-id="${key}"><span class="tool-icon">${icon(symbol)}</span><span><strong>${title}</strong><small>${description}</small></span><span aria-hidden="true">›</span></button>`
-    ).join('')}</div>`) + `<form id="company" class="card"><h2 class="form-title">Empresa e embalagem</h2><div class="grid">
+  const section = settingsGroups.flatMap(([,rows]) => rows).find(([key]) => key === activeSettings);
+  app.innerHTML = header(section?.[1] ?? 'Configurações', section ? '<button data-action="settings-back">Voltar</button>' : '');
+  window.scrollTo(0,0);
+  if (!section) {
+    app.insertAdjacentHTML('beforeend', settingsGroups.map(([label,rows]) =>
+      `<section class="settings-group"><h2>${label}</h2><div class="card settings-menu">${rows.map(([key,title,description,symbol]) =>
+        `<button class="tool-row" data-action="settings-open" data-id="${key}"><span class="tool-icon">${icon(symbol)}</span><span><strong>${title}</strong><small>${description}</small></span><span aria-hidden="true">›</span></button>`
+      ).join('')}</div></section>`
+    ).join(''));
+    return;
+  }
+  if (activeSettings === 'account') {
+    app.append(accountPanel);
+    accountPanel.hidden = false;
+    accountPanel.open = true;
+    return;
+  }
+  const freight = settings.localFreight ?? {};
+  app.insertAdjacentHTML('beforeend',`<form id="company" class="card"><div class="grid">
     ${input('Empresa','company',settings.company,'required')}
     ${input('CNPJ','companyTaxId',settings.companyTaxId)}
     ${input('Endereço','companyAddress',settings.companyAddress)}
     ${input('Contato','companyContact',settings.companyContact)}
     ${input('Logo do orçamento','logo','','type="file" accept="image/png,image/jpeg,image/webp"')}
+    </div><div class="form-actions"><button class="primary">Salvar dados</button></div></form>
+    <form id="pack" class="card"><div class="grid">
     ${number('Plástico-bolha · preço do rolo (R$)','bubblePrice',decimal(settings.bubblePrice),'required')}
     ${number('Largura do rolo (m)','bubbleWidth',settings.bubbleWidth)}
     ${number('Comprimento do rolo (m)','bubbleLength',settings.bubbleLength)}
@@ -314,24 +375,34 @@ function settings() {
     ${number('Fita · preço por rolo (R$)','tapePrice',decimal(settings.tapePrice))}
     ${number('Fita por rolo (m)','tapeLength',settings.tapeLength)}
     ${number('Fita usada por garrafa (m)','tapeUse',settings.tapeUse)}
-    </div><p class="stats">Caixa: R$ 0,00 · ${packaging(settings) == null ? 'Embalagem a configurar' : 'Embalagem por garrafa: ' + money(packaging(settings))}</p>
-    <button class="primary">Salvar dados</button></form>
-    <form id="rate" class="card"><h2 class="form-title">Taxas de pagamento</h2><div class="grid">
+    </div><p class="stats">Caixa ${money(0)} · ${packaging(settings) == null ? 'Embalagem a configurar' : 'Embalagem por unidade ' + money(packaging(settings))}</p>
+    <button class="primary">Salvar embalagem</button></form>
+    <form id="freight" class="card"><div class="grid">
+    ${input('Nome do serviço','label',freight.label ?? 'Entrega local','required maxlength="100"')}
+    ${number('Custo por entrega (R$)','cost',decimal(freight.cost),'required')}
+    ${number('Valor cobrado do cliente (R$)','price',decimal(freight.price),'required')}
+    </div><p class="stats">Você pode aplicar estes valores nos pedidos e orçamentos.</p>
+    <button class="primary">Salvar frete local</button></form>
+    <form id="rate" class="card"><div class="grid">
     ${payment()}${number('Percentual (%)','percent','','max="99.99"')}${number('Taxa fixa (R$)','fixed','')}
     </div><p class="stats">Stone no site em 15 dias. Link no dia seguinte, conforme as capturas.</p>
     <button class="primary">Salvar taxa</button></form>
     <details id="rate-list" class="card"><summary>Taxas cadastradas</summary><div class="details">${db.rates.map(rate =>
       `<small>${escape(channels[rate.channel])} · ${escape(rate.brand)} ${escape(methods[rate.method])} ${rate.installments}x · ${rate.percent ?? 0}% + ${money(rate.fixed ?? 0)}</small>`
     ).join('')}</div></details>
+    <form id="unit-tax" class="card"><h2 class="form-title">Custo por unidade</h2><div class="grid">
+    ${number('Imposto padrão por unidade (R$)','tax',decimal(settings.defaultTax))}
+    </div><p class="stats">Valor opcional para a formação de preço. A guia do MEI é mensal.</p>
+    <button class="primary">Salvar imposto padrão</button></form>
     <form id="das" class="card"><h2 class="form-title">DAS do MEI</h2><div class="grid">
     ${input('Competência','period',date().slice(0,7),'type="month" required')}
     ${number('Valor da guia (R$)','amount','','required')}
     </div><p class="stats">${db.das.length ? db.das.map(entry => `${escape(entry.period)} · ${money(entry.amount)}`).join(' / ') : 'Informe o valor da sua guia.'}</p>
-    <button class="primary">Salvar DAS</button></form>`;
-  for (const element of app.querySelectorAll('#company,#rate,#rate-list,#das')) {
-    element.hidden = element.id !== activeSettings && !(activeSettings === 'rate' && element.id === 'rate-list');
+    <button class="primary">Salvar DAS</button></form>`);
+  const extra = {rate:'rate-list',das:'unit-tax'};
+  for (const element of app.children) {
+    if (element.id) element.hidden = element.id !== activeSettings && element.id !== extra[activeSettings];
   }
-  window.scrollTo(0,0);
   app.querySelector('#company').onsubmit = async event => {
     event.preventDefault();
     const data = values(event.currentTarget);
@@ -349,12 +420,34 @@ function settings() {
       });
     }
     const {company,companyTaxId,companyAddress,companyContact} = data;
-    Object.assign(settings,{company,companyTaxId,companyAddress,companyContact,logo});
+    Object.assign(db.settings,{company,companyTaxId,companyAddress,companyContact,logo});
+    save();
+    show();
+  };
+  app.querySelector('#pack').onsubmit = event => {
+    event.preventDefault();
+    const data = values(event.currentTarget);
+    const settings = db.settings;
     ['bubbleWidth','bubbleLength','cutWidth','cutLength','tapeLength','tapeUse'].forEach(name => {
       settings[name] = Number(data[name]) || null;
     });
     settings.bubblePrice = asCents(data.bubblePrice);
     settings.tapePrice = data.tapePrice === '' ? null : asCents(data.tapePrice);
+    save();
+    show();
+  };
+  app.querySelector('#freight').onsubmit = event => {
+    event.preventDefault();
+    const {label,cost,price} = values(event.currentTarget);
+    if (!label.trim()) return alert('Informe o nome do serviço.');
+    db.settings.localFreight = {label:label.trim(),cost:asCents(cost),price:asCents(price)};
+    save();
+    show();
+  };
+  app.querySelector('#unit-tax').onsubmit = event => {
+    event.preventDefault();
+    const {tax} = values(event.currentTarget);
+    db.settings.defaultTax = tax === '' ? null : asCents(tax);
     save();
     show();
   };
@@ -456,14 +549,14 @@ async function startSync() {
   const access = document.querySelector('#access');
   const card = access.querySelector('.access-card');
   const message = document.querySelector('#access-message');
-  const state = document.querySelector('#sync-state');
-  const resolve = document.querySelector('#keep-local');
+  const state = accountPanel.querySelector('#sync-state');
+  const resolve = accountPanel.querySelector('#keep-local');
   const privateRoute = location.pathname.replace(/\/$/,'') === '/acesso';
   const status = (label, conflict = false) => {
     state.textContent = label;
     resolve.hidden = !conflict;
     if (label !== 'Sincronizando…' && label !== 'Sincronizado') {
-      document.querySelector('#account').open = true;
+      accountPanel.open = true;
     }
   };
   function lock(label) {
@@ -547,7 +640,7 @@ async function startSync() {
         }
       },0);
     });
-    document.querySelector('#logout').onclick = async () => {
+    accountPanel.querySelector('#logout').onclick = async () => {
       const {error} = await client.auth.signOut({scope:'local'});
       if (error) status('Não foi possível encerrar a sessão. Tente novamente.');
     };
@@ -559,7 +652,7 @@ async function startSync() {
   }
 }
 
-document.querySelector('#backup').onclick = () => {
+accountPanel.querySelector('#backup').onclick = () => {
   const file = new Blob([JSON.stringify(loadWorkspace(accountKey),null,2)],{type:'application/json'});
   const link = document.createElement('a');
   link.href = URL.createObjectURL(file);

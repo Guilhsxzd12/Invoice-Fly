@@ -43,6 +43,14 @@ export function packaging(settings) {
   return Math.ceil(bubblePrice * (cutWidth * cutLength) / (bubbleWidth * bubbleLength) + tapePrice * tapeUse / tapeLength);
 }
 
+export function productPackaging(product, settings) {
+  return product.packaging ?? packaging(settings);
+}
+
+export function catalogPrice(cost, rates) {
+  return rates.reduce((price, rate) => Math.max(price, suggest(cost,rate)), suggest(cost,{}));
+}
+
 export function suggest(cost, rate) {
   if (!rate) return null;
   const target = Math.ceil(cost * (100 + MARKUP) / 100) + (rate.fixed ?? 0);
@@ -51,7 +59,7 @@ export function suggest(cost, rate) {
 
 export function totals(record) {
   const subtotal = record.items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const cost = record.items.reduce((sum, item) => sum + (item.cost + (item.packaging ?? 0)) * item.quantity, 0);
+  const cost = record.items.reduce((sum, item) => sum + (item.cost + (item.packaging ?? 0) + (item.tax ?? 0)) * item.quantity, 0);
   const total = subtotal - record.discount + record.shipping;
   const fee = record.rate ? Math.round(total * (record.rate.percent ?? 0) / 100) + (record.rate.fixed ?? 0) : null;
   const net = fee == null ? null : total - fee;

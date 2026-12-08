@@ -99,3 +99,89 @@ body { background:#edf3f1; }
 .access-card p { margin-block:10px; }
 .access-card form { display:grid; gap:14px; margin-top:18px; }
 #account:not([open]) { text-align:right; }
+
+/* App typography and surfaces */
+:root {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --ink:#182720; --muted:#53665e; --line:#dce8e2;
+  --accent:#1c5743; --rose:#e6f1eb;
+  background:#f1f6f3;
+}
+body { background:linear-gradient(160deg,#e7f0eb 0,#f4f7f5 32rem); }
+main > .top h1, .access-card h1 {
+  font-family:inherit; font-weight:700; letter-spacing:-.032em;
+  font-size:clamp(27px,4vw,40px);
+}
+h2 { font-weight:650; letter-spacing:-.015em; }
+.home-total {
+  background:radial-gradient(ellipse at right top,#387961,transparent 64%),#173e32;
+  padding:24px; border-color:transparent;
+}
+.home-total strong, .summary strong, .catalog-end strong, .pricing strong { font-variant-numeric:tabular-nums; }
+.card { box-shadow:0 4px 14px #244d380a; border-radius:19px; }
+input,select,textarea { border-color:#cbdcd2; border-radius:12px; min-height:44px; }
+button, .prerequisites a { min-height:44px; }
+button:active, .home-tile:active, .prerequisites a:active { filter:brightness(.95); }
+.top button[data-action="back"] { border-color:var(--line); background:#fff; }
+.form-actions { margin-top:14px; }
+.form-actions .primary { padding-inline:20px; }
+.product-editor { max-width:780px; }
+.product-editor #details:empty { display:none; }
+.product-details { border-top:1px solid var(--line); }
+.product-details summary {
+  color:var(--accent); font-weight:650; cursor:pointer; padding-block:14px;
+}
+.product-details[open] > .grid { padding-bottom:10px; }
+.pricing {
+  background:#eaf4ed; border:1px solid #d6e8dd; border-radius:15px;
+  padding:13px 14px; display:grid; grid-template-columns:minmax(0,1fr) auto;
+  align-items:center; gap:8px 12px;
+}
+.pricing span { display:block; font-size:13px; font-weight:650; color:#385c4e; }
+.pricing strong { font-size:24px; letter-spacing:-.02em; }
+.pricing small { grid-column:1/-1; line-height:1.45; }
+.pricing button { background:#fff; border:1px solid #cee3d6; white-space:nowrap; }
+.catalog-entry { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px; }
+.catalog-entry h2 { font-size:16px; overflow-wrap:anywhere; }
+.catalog-entry small { display:block; margin-top:3px; overflow-wrap:anywhere; }
+.catalog-entry small:empty { display:none; }
+.catalog-end { display:grid; justify-items:end; gap:5px; }
+.catalog-end button { background:transparent; border-color:var(--line); padding-inline:10px; }
+.prerequisites h2 { margin-bottom:5px; }
+.prerequisites p { margin-bottom:15px; line-height:1.5; }
+.prerequisites a {
+  display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:12px;
+  color:var(--accent); text-decoration:none; border-top:1px solid var(--line); padding:10px 0;
+}
+@media(min-width:731px) {
+  aside { position:sticky; top:0; height:100dvh; padding-top:40px; }
+}
+@media(max-width:730px) {
+  nav {
+    inset-inline:10px; bottom:max(8px,env(safe-area-inset-bottom));
+    padding:5px; gap:2px; border:1px solid #dce8e2; border-radius:19px;
+    box-shadow:0 5px 24px #21453719; background:#fbfdfc;
+  }
+  nav a { min-height:48px; align-content:center; font-size:clamp(8.5px,2.45vw,11px); }
+  nav a[aria-current=page] { font-weight:650; }
+  main > .top [data-action="new"] { bottom:calc(79px + env(safe-area-inset-bottom)); }
+  main[data-view="produtos"] .product-editor > .grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .product-details > .grid { grid-template-columns:1fr; }
+  .form-actions .primary { width:100%; }
+}
+@media(max-width:350px) {
+  main[data-view="produtos"] .product-editor > .grid { grid-template-columns:1fr; }
+  .catalog-entry { gap:8px; }
+}
+
+.settings-group > h2 { color:var(--muted); font-size:14px; margin:20px 0 8px 3px; }
+.settings-group .settings-menu { gap:0; padding:4px 14px; }
+.settings-group .tool-row { border:0; border-radius:0; padding:12px 0; }
+.settings-group .tool-row + .tool-row { border-top:1px solid var(--line); }
+#account { margin:0; }
+#account[open] { padding:16px; }
+.product-editor input[type=number]::-webkit-inner-spin-button { appearance:none; }
+.product-editor input[type=number] { appearance:textfield; }
+@media(max-width:730px) {
+  nav a:last-child { font-size:clamp(8px,2.2vw,10px); }
+}
