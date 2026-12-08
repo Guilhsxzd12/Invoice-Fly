@@ -624,10 +624,10 @@ async function startSync() {
         const button = redeem.querySelector('button');
         let link;
         try { link = new URL(field.value.trim()); } catch {}
-        const token = link?.searchParams.get('token');
+        const token = link?.searchParams.get('token') ?? link?.searchParams.get('token_hash');
         const type = link?.searchParams.get('type');
         if (link?.origin !== new URL(url).origin || link.pathname !== '/auth/v1/verify' ||
-          !/^[a-f0-9]{64}$/i.test(token ?? '') || !['signup','magiclink','email'].includes(type)) {
+          !token || !['signup','magiclink','email'].includes(type)) {
           message.textContent = 'Cole o endereço original do botão no e-mail de acesso.';
           return;
         }
