@@ -124,13 +124,17 @@ function home() {
     ['orcamentos','Crie e consulte propostas'],['pedidos','Registre suas vendas'],
     ['clientes','Consulte seus contatos'],['produtos','Acesse seu catálogo']
   ];
-  app.innerHTML = header('Meu negócio') + `<section class="card home-total">
-    <p>Vendas registradas · ${escape(monthLabel)}</p>
+  const quotes = db.orcamentos.filter(record => record.date.startsWith(period));
+  const pending = quotes.reduce((total,record) => total + totals(record).total,0);
+  app.innerHTML = header('Meu negócio', '<a class="header-shortcut" href="#config" aria-label="Configurações">' + icon('config') + '</a>') +
+    `<section class="home-summary" aria-label="Resumo do mês">
+    <div class="home-total"><p>Vendas em ${escape(monthLabel)}</p>
     <strong>${money(sales.reduce((sum,record) => sum + totals(record).total,0))}</strong>
-    <small>${sales.length} ${sales.length === 1 ? 'pedido registrado' : 'pedidos registrados'}</small>
-    </section><section class="home-grid" aria-label="Atalhos">
+    <small>${sales.length} ${sales.length === 1 ? 'pedido registrado' : 'pedidos registrados'}</small></div>
+    <div class="home-quotes"><span>${icon('orcamentos')} Em orçamentos</span><strong>${money(pending)}</strong></div>
+    </section><section class="home-workflows" aria-label="Atalhos"><h2>Acesso rápido</h2><div class="home-grid">
     ${shortcuts.map(([key,description]) => `<a class="card home-tile" href="#${key}"><span class="tool-icon">${icon(key)}</span>
-      <h2>${names[key]}</h2><small>${description}</small></a>`).join('')}</section>
+      <div><h2>${names[key]}</h2><small>${description}</small></div><span class="shortcut-arrow" aria-hidden="true">›</span></a>`).join('')}</div></section>
     <a class="card das-shortcut" href="#impostos"><span class="tool-icon">${icon('calendar')}</span>
     <span><strong>DAS do MEI</strong><small>${db.das.length ? 'Consultar guias por competência' : 'Cadastrar valor da guia'}</small></span></a>`;
   window.scrollTo(0,0);
@@ -549,6 +553,7 @@ async function startSync() {
   const access = document.querySelector('#access');
   const card = access.querySelector('.access-card');
   const message = document.querySelector('#access-message');
+  const accessTitle = document.querySelector('#access-title');
   const state = accountPanel.querySelector('#sync-state');
   const resolve = accountPanel.querySelector('#keep-local');
   const privateRoute = location.pathname.replace(/\/$/,'') === '/acesso';
@@ -588,7 +593,39 @@ async function startSync() {
         else if (page === 'inicio') home();
       }
     });
+    const signIn = document.createElement('div');
+    const setup = document.createElement('form');
+    setup.hidden = true;
+    setup.innerHTML = '<label>Nova senha<input name="password" type="password" autocomplete="new-password" minlength="6" required></label>' +
+      '<label>Confirmar senha<input name="confirmation" type="password" autocomplete="new-password" minlength="6" required></label>' +
+      '<button class="primary">Criar senha e entrar</button>';
+    card.append(signIn,setup);
     if (canSignIn) {
+      const passwordForm = document.createElement('form');
+      passwordForm.innerHTML = '<label>E-mail<input name="email" type="email" autocomplete="username" required></label>' +
+        '<label>Senha<input name="password" type="password" autocomplete="current-password" required></label>' +
+        '<button class="primary">Entrar</button>';
+      passwordForm.onsubmit = async event => {
+        event.preventDefault();
+        const {email,password} = values(passwordForm);
+        const button = passwordForm.querySelector('button');
+        button.disabled = true;
+        try {
+          const {error} = await client.auth.signInWithPassword({email:email.trim(),password});
+          if (error) message.textContent = error.status === 429
+            ? 'Houve muitas tentativas. Aguarde antes de tentar de novo.'
+            : 'Não foi possível entrar. Confira a senha ou use o link de acesso por e-mail.';
+          else passwordForm.reset();
+        } catch {
+          message.textContent = 'Não foi possível conectar. Tente novamente.';
+        } finally {
+          button.disabled = false;
+        }
+      };
+      signIn.append(passwordForm);
+      const emailAccess = document.createElement('details');
+      emailAccess.className = 'access-link';
+      emailAccess.innerHTML = '<summary>Primeiro acesso ou acesso por e-mail</summary>';
       const form = document.createElement('form');
       form.innerHTML = '<label>E-mail autorizado<input name="email" type="email" autocomplete="email" required></label>' +
         '<button class="primary">Enviar link de acesso</button>';
@@ -648,40 +685,97 @@ async function startSync() {
           button.disabled = false;
         }
       };
-      card.append(form,paste);
+      emailAccess.append(form,paste);
+      signIn.append(emailAccess);
     }
     let accessCheck = 0;
-    client.auth.onAuthStateChange((_event,session) => {
+    let savingPassword = false;
+    async function checkAccess(session) {
       const check = ++accessCheck;
-      if (!session) return lock(canSignIn ? 'Informe seu e-mail para receber o link.' : 'Acesso restrito.');
-      setTimeout(async () => {
-        try {
-          const user = session.user.id;
-          const {data,error} = await client.from('invoice_owner').select('user_id').eq('user_id',user).maybeSingle();
-          if (accessCheck !== check) return;
-          if (error || !data) return lock(error ? 'Não foi possível confirmar o acesso.' : 'Esta conta não tem acesso ao painel.');
-          const nextKey = key + ':' + user;
-          if (accountKey === nextKey) return;
-          if (localStorage.getItem(nextKey) == null && !localStorage.getItem(key + ':imported')) {
-            const legacy = localStorage.getItem(key);
-            if (legacy) {
-              localStorage.setItem(nextKey,legacy);
-              localStorage.setItem(key + ':imported',user);
-            }
+      if (!session) {
+        setup.hidden = true;
+        signIn.hidden = false;
+        accessTitle.textContent = 'Painel privado';
+        lock(canSignIn ? 'Entre com a senha ou confirme o primeiro acesso por e-mail.' : 'Acesso restrito.');
+        return;
+      }
+      try {
+        const user = session.user.id;
+        const {data,error} = await client.from('invoice_owner').select('user_id,password_ready').eq('user_id',user).maybeSingle();
+        if (accessCheck !== check) return;
+        if (error || !data) return lock(error ? 'Não foi possível confirmar o acesso.' : 'Esta conta não tem acesso ao painel.');
+        if (!data.password_ready) {
+          if (!savingPassword) {
+            lock('Escolha a senha que você usará nos próximos acessos.');
+            signIn.hidden = true;
+            setup.hidden = false;
+            accessTitle.textContent = 'Crie sua senha';
           }
-          db = loadWorkspace(nextKey);
-          savedWorkspace = structuredClone(db);
-          accountKey = nextKey;
-          if (privateRoute) history.replaceState(null,'','/');
-          show();
-          access.hidden = true;
-          shell.hidden = false;
-          workspace.setOwner(user);
-        } catch {
-          if (accessCheck === check) lock('Não foi possível abrir o painel.');
+          return;
         }
-      },0);
-    });
+        const nextKey = key + ':' + user;
+        if (accountKey === nextKey) return;
+        if (localStorage.getItem(nextKey) == null && !localStorage.getItem(key + ':imported')) {
+          const legacy = localStorage.getItem(key);
+          if (legacy) {
+            localStorage.setItem(nextKey,legacy);
+            localStorage.setItem(key + ':imported',user);
+          }
+        }
+        db = loadWorkspace(nextKey);
+        savedWorkspace = structuredClone(db);
+        accountKey = nextKey;
+        setup.reset();
+        show();
+        access.hidden = true;
+        shell.hidden = false;
+        workspace.setOwner(user);
+      } catch {
+        if (accessCheck === check) lock('Não foi possível abrir o painel.');
+      }
+    }
+    setup.onsubmit = async event => {
+      event.preventDefault();
+      const {password,confirmation} = values(setup);
+      if (password !== confirmation) {
+        message.textContent = 'As senhas precisam ser iguais.';
+        return;
+      }
+      const button = setup.querySelector('button');
+      button.disabled = true;
+      savingPassword = true;
+      try {
+        const {error} = await client.auth.updateUser({password});
+        if (error && error.code !== 'same_password') {
+          message.textContent = error.code === 'weak_password' ? 'Escolha uma senha mais forte.'
+            : error.code === 'reauthentication_needed' ? 'Confirme o acesso com um novo link antes de criar a senha.'
+            : 'Não foi possível salvar a senha. Confira os requisitos ou tente novamente.';
+          if (error.code === 'reauthentication_needed' && canSignIn) {
+            setup.hidden = true;
+            signIn.hidden = false;
+          }
+          return;
+        }
+        const {data:{session}} = await client.auth.getSession();
+        if (!session) throw new Error('session ended');
+        const {data,error:saveError} = await client.from('invoice_owner')
+          .update({password_ready:true}).eq('user_id',session.user.id).select('password_ready').maybeSingle();
+        if (saveError) throw saveError;
+        if (!data) {
+          const {data:current,error} = await client.from('invoice_owner')
+            .select('password_ready').eq('user_id',session.user.id).maybeSingle();
+          if (error || !current?.password_ready) throw new Error('setup incomplete');
+        }
+        savingPassword = false;
+        await checkAccess(session);
+      } catch {
+        message.textContent = 'Não foi possível concluir a configuração da senha. Tente novamente.';
+      } finally {
+        savingPassword = false;
+        button.disabled = false;
+      }
+    };
+    client.auth.onAuthStateChange((_event,session) => setTimeout(() => checkAccess(session),0));
     accountPanel.querySelector('#logout').onclick = async () => {
       const {error} = await client.auth.signOut({scope:'local'});
       if (error) status('Não foi possível encerrar a sessão. Tente novamente.');
