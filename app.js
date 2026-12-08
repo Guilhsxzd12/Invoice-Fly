@@ -26,6 +26,21 @@ const date = () => new Date().toLocaleDateString('sv-SE');
 const dateLabel = value => value ? value.split('-').reverse().join('/') : '';
 let page;
 let filter = '';
+let descending = false;
+const icons = {
+  orcamentos:'<path d="M7 3h8l4 4v14H5V3h2zm7 0v5h5M8 12h8m-8 4h6"/>',
+  pedidos:'<path d="M4 7h16l-1 13H5L4 7zm4 1V6a4 4 0 0 1 8 0v2"/>',
+  produtos:'<path d="M9 3h6m-5 0v6l-3 4v8h10v-8l-3-4V3m-7 12h10"/>',
+  clientes:'<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
+  config:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
+  search:'<circle cx="10" cy="10" r="5"/><path d="m14 14 5 5"/>',
+  calendar:'<rect x="4" y="6" width="16" height="15" rx="3"/><path d="M8 3v6m8-6v6M4 11h16"/>',
+  sort:'<path d="M8 19V5L4 9m12-4v14l4-4"/>'
+};
+const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
+document.querySelectorAll('nav a').forEach(link => {
+  link.querySelector('span').innerHTML = icon(link.hash.slice(1));
+});
 let month = date().slice(0,7);
 
 function save() {
@@ -52,8 +67,13 @@ function form(title, fields, action = 'Salvar') {
   return app.querySelector('form');
 }
 function searchBar(dates = false) {
-  return `<div class="row filters"><input id="filter" aria-label="Buscar" type="search" placeholder="Buscar" value="${escape(filter)}">
-    ${dates ? `<input id="month" aria-label="Mês" type="month" value="${escape(month)}">` : ''}</div><div id="results"></div>`;
+  return `${dates ? `<div class="period"><label>${icon('calendar')}<input id="month" aria-label="Mês" type="month" value="${escape(month)}"></label>
+    <button data-action="all-periods" aria-pressed="${!month}">Todos</button></div><div id="overview"></div>` : ''}
+    <div class="row filters"><label class="search">${icon('search')}<input id="filter" aria-label="Buscar" type="search" placeholder="${dates ? 'Buscar cliente ou número' : 'Buscar por nome'}" value="${escape(filter)}"></label>
+    ${dates ? '' : `<button type="button" data-action="sort" aria-label="Inverter ordem alfabética" aria-pressed="${descending}">${icon('sort')}</button>`}</div><div id="results"></div>`;
+}
+function listEmpty(title, description) {
+  return `<section class="card empty"><span class="empty-icon">${icon(page)}</span><h2>${title}</h2><p>${description}</p></section>`;
 }
 function matches(value) {
   return value.toLocaleLowerCase('pt-BR').includes(filter.trim().toLocaleLowerCase('pt-BR'));
@@ -70,27 +90,31 @@ function show() {
   const label = {produtos:'Adicionar produto', clientes:'Adicionar cliente', orcamentos:'Criar orçamento', pedidos:'Registrar pedido'};
   app.innerHTML = header(names[page], addButton(label[page])) + searchBar(!catalog);
   drawResults();
+  window.scrollTo(0,0);
 }
 function drawResults() {
   const results = app.querySelector('#results');
   if (page === 'produtos' || page === 'clientes') {
     const isProduct = page === 'produtos';
-    const entries = db[isProduct ? 'products' : 'clients'].filter(entry => matches(entry.name));
+    const entries = db[isProduct ? 'products' : 'clients'].filter(entry => matches(entry.name))
+      .sort((a,b) => (descending ? -1 : 1) * a.name.localeCompare(b.name,'pt-BR'));
     results.innerHTML = entries.map(entry => `<section class="card row">
       <div><h2>${escape(entry.name)}</h2><small>${escape(isProduct ? money(entry.price) : entry.phone || entry.email)}</small></div>
       <button data-action="edit" data-id="${entry.id}">Editar</button></section>`).join('') ||
-      empty(isProduct ? 'Nenhum produto encontrado' : 'Nenhum cliente encontrado', 'Cadastre um item ou altere a busca.');
+      listEmpty(filter ? 'Nenhum resultado' : isProduct ? 'Ainda sem produtos' : 'Ainda sem clientes',
+        filter ? 'Tente buscar por outro nome.' : isProduct ? 'Adicione um produto para usar nos seus orçamentos.' : 'Adicione um cliente para usar nos seus orçamentos e pedidos.');
     return;
   }
   const records = db[page].filter(record =>
     (!month || record.date.startsWith(month)) && matches(record.client.name + ' ' + record.number));
   const sum = records.reduce((total, record) => total + totals(record).total, 0);
-  results.innerHTML = `<section class="card summary"><small>${page === 'orcamentos' ? 'Total orçado' : 'Total registrado'}</small>
-    <strong>${money(sum)}</strong><small>${records.length} registro(s)</small></section>` +
-    (records.map(record => `<section class="card row"><div><h2>${escape(record.client.name)}</h2>
+  app.querySelector('#overview').innerHTML = `<section class="summary"><small>${page === 'orcamentos' ? 'Total orçado' : 'Total registrado'}</small>
+    <strong>${money(sum)}</strong><small>${records.length} ${records.length === 1 ? 'registro' : 'registros'}</small></section>`;
+  results.innerHTML = records.map(record => `<section class="card row"><div><h2>${escape(record.client.name)}</h2>
     <small>${escape(record.number)} · ${dateLabel(record.date)}</small></div><div><strong>${money(totals(record).total)}</strong></div>
     <div class="actions"><button data-action="view" data-id="${record.id}">Abrir</button></div></section>`).join('') ||
-    empty('Nenhum registro encontrado','Use o botão acima para começar.'));
+    listEmpty(filter ? 'Nenhum resultado' : page === 'orcamentos' ? 'Ainda sem orçamentos' : 'Ainda sem pedidos',
+      filter ? 'Tente buscar por outro termo.' : page === 'orcamentos' ? 'Crie um orçamento para enviar ao cliente.' : 'Registre uma venda para acompanhar seus pedidos.');
 }
 function payment(values = {}) {
   return select('Canal', 'channel', Object.entries(channels), values.channel ?? 'link') +
@@ -221,9 +245,19 @@ function transaction() {
     show();
   };
 }
+const settingsSections = [
+  ['company','Empresa e embalagem','Dados da Videira, logo e custo por garrafa','produtos'],
+  ['rate','Taxas de pagamento','Stone, bandeiras e parcelamento','pedidos'],
+  ['das','DAS do MEI','Valor da guia por competência','orcamentos']
+];
+let activeSettings = '';
 function settings() {
   const settings = db.settings;
-  app.innerHTML = header('Ajustes') + `<form id="company" class="card"><h2 class="form-title">Empresa e embalagem</h2><div class="grid">
+  const section = settingsSections.find(([key]) => key === activeSettings);
+  app.innerHTML = header(section?.[1] ?? 'Ajustes', section ? '<button data-action="settings-back">Voltar</button>' : '') + (section ? '' :
+    `<div class="settings-menu">${settingsSections.map(([key,title,description,symbol]) =>
+      `<button class="tool-row" data-action="settings-open" data-id="${key}"><span class="tool-icon">${icon(symbol)}</span><span><strong>${title}</strong><small>${description}</small></span><span aria-hidden="true">›</span></button>`
+    ).join('')}</div>`) + `<form id="company" class="card"><h2 class="form-title">Empresa e embalagem</h2><div class="grid">
     ${input('Empresa','company',settings.company,'required')}
     ${input('CNPJ','companyTaxId',settings.companyTaxId)}
     ${input('Endereço','companyAddress',settings.companyAddress)}
@@ -243,7 +277,7 @@ function settings() {
     ${payment()}${number('Percentual (%)','percent','','max="99.99"')}${number('Taxa fixa (R$)','fixed','')}
     </div><p class="stats">Stone no site em 15 dias. Link no dia seguinte, conforme as capturas.</p>
     <button class="primary">Salvar taxa</button></form>
-    <details class="card"><summary>Taxas cadastradas</summary><div class="details">${db.rates.map(rate =>
+    <details id="rate-list" class="card"><summary>Taxas cadastradas</summary><div class="details">${db.rates.map(rate =>
       `<small>${escape(channels[rate.channel])} · ${escape(rate.brand)} ${escape(methods[rate.method])} ${rate.installments}x · ${rate.percent ?? 0}% + ${money(rate.fixed ?? 0)}</small>`
     ).join('')}</div></details>
     <form id="das" class="card"><h2 class="form-title">DAS do MEI</h2><div class="grid">
@@ -251,6 +285,10 @@ function settings() {
     ${number('Valor da guia (R$)','amount','','required')}
     </div><p class="stats">${db.das.length ? db.das.map(entry => `${escape(entry.period)} · ${money(entry.amount)}`).join(' / ') : 'Informe o valor da sua guia.'}</p>
     <button class="primary">Salvar DAS</button></form>`;
+  for (const element of app.querySelectorAll('#company,#rate,#rate-list,#das')) {
+    element.hidden = element.id !== activeSettings && !(activeSettings === 'rate' && element.id === 'rate-list');
+  }
+  window.scrollTo(0,0);
   app.querySelector('#company').onsubmit = async event => {
     event.preventDefault();
     const data = values(event.currentTarget);
@@ -308,7 +346,7 @@ function view(record) {
   const person = record.client;
   const lines = content => content.filter(Boolean).map(value => `<p>${escape(value)}</p>`).join('');
   const logo = info.logo && /^data:image\/(png|jpeg|webp);base64,/.test(info.logo)
-    ? `<img src="${escape(info.logo)}" alt="Logo da Videira Vinhoteca">` : '';
+    ? `<img src="${escape(info.logo)}" alt="Logo da Videira Vinhoteca">` : '<img src="https://www.videiravinhoteca.shop/cdn/shop/t/20/assets/videira-logo.svg?v=126240621534845553191794356187" alt="Videira Vinhoteca">';
   doc.innerHTML = `<div class="preview-bar"><button data-action="close">Voltar</button>
     ${quote ? '<button class="primary" data-action="print">Imprimir / salvar PDF</button>' : ''}</div>
     <article class="doc"><header><div>${logo}<h2>${escape(info.company)}</h2></div>
@@ -343,6 +381,16 @@ document.addEventListener('click',event => {
   if (action === 'print') return window.print();
   if (action === 'close') return close();
   if (action === 'back') return show();
+  if (action === 'settings-open' || action === 'settings-back') {
+    activeSettings = action === 'settings-open' ? id : '';
+    return settings();
+  }
+  if (action === 'all-periods') { month = ''; return show(); }
+  if (action === 'sort') {
+    descending = !descending;
+    control.setAttribute('aria-pressed',String(descending));
+    return drawResults();
+  }
   if (action === 'view') return view(db[page].find(record => record.id === id));
   if (page === 'produtos') return product(db.products.find(entry => entry.id === id));
   if (page === 'clientes') return client(db.clients.find(entry => entry.id === id));
@@ -350,7 +398,11 @@ document.addEventListener('click',event => {
 });
 app.addEventListener('input',event => {
   if (event.target.id === 'filter') {filter = event.target.value; drawResults();}
-  if (event.target.id === 'month') {month = event.target.value; drawResults();}
+  if (event.target.id === 'month') {
+    month = event.target.value;
+    app.querySelector('[data-action="all-periods"]').setAttribute('aria-pressed',String(!month));
+    drawResults();
+  }
 });
-window.addEventListener('hashchange',() => {filter = ''; close(); show();});
+window.addEventListener('hashchange',() => {filter = ''; activeSettings = ''; close(); show();});
 show();
