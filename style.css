@@ -69,3 +69,26 @@ main[data-view="orcamentos"] .top .primary { background:#a84437; }
   main[data-view="clientes"] > .top [data-action="new"] { inset-inline-start:auto; }
   nav a { font-size:clamp(9px,2.6vw,11px); }
 }
+
+#account{margin:12px clamp(14px,5vw,70px) 0;font-size:13px;color:var(--muted)}
+#account[open]{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px}
+#account summary{cursor:pointer}
+#account form{display:grid;gap:9px;margin-block:10px;max-width:460px}
+#account p:not(:empty){margin-top:9px}
+
+:root { --accent:#235743; --line:#dce5e1; --rose:#e5efe9; }
+body { background:#edf3f1; }
+.home-total { padding:22px; background:#183f33; color:white; }
+.home-total p,.home-total small { color:#e1eee8; }
+.home-total strong { display:block; font-size:clamp(31px,7vw,46px); margin-block:6px; letter-spacing:-.04em; }
+.home-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.home-tile,.das-shortcut { text-decoration:none; display:grid; gap:9px; margin:0; }
+.home-tile:hover,.das-shortcut:hover { border-color:#7a9e8e; }
+.home-tile h2 { font-size:16px; overflow-wrap:anywhere; }
+.home-tile small,.das-shortcut small { display:block; }
+.home-tile .tool-icon,.das-shortcut .tool-icon { background:#e3efe8; }
+.das-shortcut { grid-template-columns:auto 1fr; align-items:center; margin-top:13px; }
+@media(max-width:730px) {
+  nav { grid-template-columns:repeat(6,minmax(0,1fr)); background:#fbfdfc; }
+  main > .top [data-action="new"] { background:#245844; box-shadow:0 5px 16px #24584438; }
+}

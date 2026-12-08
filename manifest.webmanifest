@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Gestão de vendas",
   "short_name": "Gestão",
-  "start_url": "./#orcamentos",
+  "start_url": "./#inicio",
   "display": "standalone",
   "background_color": "#f4f6fa",
   "theme_color": "#edf1f8",

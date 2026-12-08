@@ -15,6 +15,7 @@
 <aside>
 
 <nav aria-label="Menu principal">
+<a href="#inicio"><span></span>Início</a>
 <a href="#orcamentos"><span>▤</span>Orçamentos</a>
 <a href="#pedidos"><span>▧</span>Pedidos</a>
 <a href="#produtos"><span>◇</span>Produtos</a>
@@ -22,7 +23,23 @@
 <a href="#config"><span>⚙</span>Ferramentas</a>
 </nav>
 </aside>
+<div class="workspace">
+<details id="account">
+<summary id="sync-state" aria-live="polite">Dados neste navegador · conta</summary>
+<p role="status"></p>
+<form hidden>
+<label>E-mail<input name="email" type="email" autocomplete="email" required></label>
+<label>Senha<input name="password" type="password" autocomplete="current-password" minlength="6" required></label>
+<div class="actions"><button class="primary" value="login">Entrar</button><button value="create">Criar conta</button></div>
+</form>
+<div class="actions">
+<button id="logout" hidden>Sair</button>
+<button id="keep-local" hidden>Usar minha versão</button>
+<button id="backup">Baixar cópia</button>
+</div>
+</details>
 <main id="app"></main>
+</div>
 </div>
 <div id="documento" hidden></div>
 </body>

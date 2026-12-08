@@ -1,3 +1,5 @@
+import { connectWorkspace, mergeSnapshots } from './sync.js';
+import { url, publishableKey } from './supabase-config.js';
 import { asCents, brands, channels, decimal, initialRates, MARKUP, money, packaging, rateFor, suggest, totals } from './finance.js';
 
 const key = 'videira-gestao-v1';
@@ -5,10 +7,22 @@ const initial = {
   products:[], clients:[], orcamentos:[], pedidos:[], rates:initialRates, das:[],
   settings:{company:'Videira Vinhoteca', bubblePrice:13000, tapeLength:50}
 };
-const db = JSON.parse(localStorage.getItem(key) || 'null') ?? structuredClone(initial);
+let accountKey = localStorage.getItem(key + ':imported') ? key + ':guest' : key;
+let db = loadWorkspace(accountKey);
+let savedWorkspace = structuredClone(db);
+let workspace;
+function loadWorkspace(storageKey) {
+  const raw = localStorage.getItem(storageKey);
+  if (!raw) return structuredClone(initial);
+  try { return JSON.parse(raw); }
+  catch {
+    alert('A cópia local está ilegível. Os dados foram preservados para recuperação.');
+    throw new Error('invalid workspace');
+  }
+}
 const app = document.querySelector('#app');
 const doc = document.querySelector('#documento');
-const names = {orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Ferramentas'};
+const names = {inicio:'Início', orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Ferramentas'};
 const methods = {credito:'Crédito', debito:'Débito', boleto:'Boleto', pix:'Pix', dinheiro:'Dinheiro'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
@@ -28,6 +42,7 @@ let page;
 let filter = '';
 let descending = false;
 const icons = {
+  inicio:'<path d="m3 11 9-8 9 8M5 10v11h5v-6h4v6h5V10"/>',
   orcamentos:'<path d="M7 3h8l4 4v14H5V3h2zm7 0v5h5M8 12h8m-8 4h6"/>',
   pedidos:'<path d="M4 7h16l-1 13H5L4 7zm4 1V6a4 4 0 0 1 8 0v2"/>',
   produtos:'<path d="M9 3h6m-5 0v6l-3 4v8h10v-8l-3-4V3m-7 12h10"/>',
@@ -45,7 +60,11 @@ let month = date().slice(0,7);
 
 function save() {
   try {
-    localStorage.setItem(key, JSON.stringify(db));
+    const merged = mergeSnapshots(savedWorkspace,db,loadWorkspace(accountKey),true);
+    localStorage.setItem(accountKey,JSON.stringify(merged));
+    savedWorkspace = structuredClone(merged);
+    Object.assign(db,merged);
+    workspace?.saved();
   } catch (error) {
     alert('O navegador não conseguiu gravar os dados. Verifique o espaço disponível.');
     throw error;
@@ -80,17 +99,38 @@ function matches(value) {
 }
 function show() {
   page = location.hash.slice(1);
-  if (!Object.hasOwn(names,page)) page = 'orcamentos';
+  if (page === 'impostos') {page = 'config'; activeSettings = 'das';}
+  if (!Object.hasOwn(names,page)) page = 'inicio';
   document.querySelectorAll('nav a').forEach(link => {
     if (link.hash === '#' + page) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   });
+  app.dataset.view = page;
+  if (page === 'inicio') return home();
   if (page === 'config') return settings();
   const catalog = page === 'produtos' || page === 'clientes';
-  app.dataset.view = page;
   const label = {produtos:'Adicionar produto', clientes:'Adicionar cliente', orcamentos:'Criar orçamento', pedidos:'Registrar pedido'};
   app.innerHTML = header(names[page], addButton(label[page])) + searchBar(!catalog);
   drawResults();
+  window.scrollTo(0,0);
+}
+function home() {
+  const period = date().slice(0,7);
+  const sales = db.pedidos.filter(record => record.date.startsWith(period));
+  const monthLabel = new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric'}).format(new Date());
+  const shortcuts = [
+    ['orcamentos','Crie e consulte propostas'],['pedidos','Registre suas vendas'],
+    ['clientes','Consulte seus contatos'],['produtos','Acesse seu catálogo']
+  ];
+  app.innerHTML = header('Meu negócio') + `<section class="card home-total">
+    <p>Vendas registradas · ${escape(monthLabel)}</p>
+    <strong>${money(sales.reduce((sum,record) => sum + totals(record).total,0))}</strong>
+    <small>${sales.length} ${sales.length === 1 ? 'pedido registrado' : 'pedidos registrados'}</small>
+    </section><section class="home-grid" aria-label="Atalhos">
+    ${shortcuts.map(([key,description]) => `<a class="card home-tile" href="#${key}"><span class="tool-icon">${icon(key)}</span>
+      <h2>${names[key]}</h2><small>${description}</small></a>`).join('')}</section>
+    <a class="card das-shortcut" href="#impostos"><span class="tool-icon">${icon('calendar')}</span>
+    <span><strong>DAS do MEI</strong><small>${db.das.length ? 'Consultar guias por competência' : 'Cadastrar valor da guia'}</small></span></a>`;
   window.scrollTo(0,0);
 }
 function drawResults() {
@@ -136,6 +176,7 @@ function client(entry = {}) {
     if (!data.name.trim()) return alert('Informe o nome do cliente.');
     Object.assign(entry, data, {name:data.name.trim()});
     if (!entry.id) db.clients.push(Object.assign(entry,{id:id()}));
+    else db.clients = db.clients.map(current => current.id === entry.id ? entry : current);
     save();
     show();
   };
@@ -171,6 +212,7 @@ function product(entry = {}) {
     Object.assign(entry, {name:data.name.trim(),description:data.description,cost:asCents(data.cost),
       price:asCents(data.price),reference:{channel:data.channel,brand:data.brand,method:data.method,installments:Number(data.installments)}});
     if (!entry.id) db.products.push(Object.assign(entry,{id:id()}));
+    else db.products = db.products.map(current => current.id === entry.id ? entry : current);
     save();
     show();
   };
@@ -238,7 +280,7 @@ function transaction() {
       if (!confirm('O markup ficou abaixo de 25%. Registrar esta venda mesmo assim?')) return;
     }
     record.id = id();
-    record.number = `${quote ? 'ORC' : 'PED'}-${String(db[page].length + 1).padStart(4,'0')}`;
+    record.number = `${quote ? 'ORC' : 'PED'}-${record.id.slice(0,8).toUpperCase()}`;
     db[page].unshift(record);
     save();
     month = record.date.slice(0,7);
@@ -309,10 +351,10 @@ function settings() {
     const {company,companyTaxId,companyAddress,companyContact} = data;
     Object.assign(settings,{company,companyTaxId,companyAddress,companyContact,logo});
     ['bubbleWidth','bubbleLength','cutWidth','cutLength','tapeLength','tapeUse'].forEach(name => {
-      settings[name] = Number(data[name]) || undefined;
+      settings[name] = Number(data[name]) || null;
     });
     settings.bubblePrice = asCents(data.bubblePrice);
-    settings.tapePrice = data.tapePrice === '' ? undefined : asCents(data.tapePrice);
+    settings.tapePrice = data.tapePrice === '' ? null : asCents(data.tapePrice);
     save();
     show();
   };
@@ -407,3 +449,82 @@ app.addEventListener('input',event => {
 });
 window.addEventListener('hashchange',() => {filter = ''; activeSettings = ''; close(); show();});
 show();
+
+async function startSync() {
+  const panel = document.querySelector('#account');
+  const authForm = panel.querySelector('form');
+  const state = document.querySelector('#sync-state');
+  const message = panel.querySelector('p');
+  const resolve = panel.querySelector('#keep-local');
+  const logout = panel.querySelector('#logout');
+  const status = (label, conflict = false) => {
+    state.textContent = label;
+    resolve.hidden = !conflict;
+  };
+  try {
+    const {createClient} = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
+    const client = createClient(url,publishableKey);
+    workspace = connectWorkspace({
+      client,initial,status,
+      read:() => loadWorkspace(accountKey),
+      changed(user) {
+        if (user) {
+          const nextKey = key + ':' + user;
+          if (localStorage.getItem(nextKey) == null && !localStorage.getItem(key + ':imported')) {
+            const legacy = localStorage.getItem(key);
+            if (legacy) {
+              localStorage.setItem(nextKey,legacy);
+              localStorage.setItem(key + ':imported',user);
+            }
+          }
+          accountKey = nextKey;
+        } else {
+          accountKey = localStorage.getItem(key + ':imported') ? key + ':guest' : key;
+        }
+        db = loadWorkspace(accountKey);
+        savedWorkspace = structuredClone(db);
+        authForm.hidden = Boolean(user);
+        logout.hidden = !user;
+        message.textContent = user ? 'Use a mesma conta em todos os seus dispositivos.' : '';
+        close();
+        show();
+      },
+      replace(snapshot) {
+        localStorage.setItem(accountKey,JSON.stringify(snapshot));
+        // Keep the active form and its edits while a background sync completes.
+        Object.assign(db,snapshot);
+        savedWorkspace = structuredClone(snapshot);
+        if (app.querySelector('#results')) drawResults();
+        else if (page === 'inicio') home();
+      }
+    });
+    authForm.hidden = false;
+    authForm.onsubmit = async event => {
+      event.preventDefault();
+      const {email,password} = values(authForm);
+      const create = event.submitter?.value === 'create';
+      const result = create
+        ? await client.auth.signUp({email,password})
+        : await client.auth.signInWithPassword({email,password});
+      message.textContent = result.error ? 'Não foi possível acessar. Confira os dados e tente novamente.'
+        : create && !result.data.session ? 'Confira seu e-mail para confirmar a conta.' : '';
+      authForm.elements.password.value = '';
+    };
+    logout.onclick = () => client.auth.signOut();
+    resolve.onclick = () => {
+      if (confirm('Usar a versão salva neste dispositivo para o registro em conflito?')) void workspace.sync(true);
+    };
+  } catch {
+    status('Conexão indisponível · dados neste navegador');
+  }
+}
+
+document.querySelector('#backup').onclick = () => {
+  const file = new Blob([JSON.stringify(loadWorkspace(accountKey),null,2)],{type:'application/json'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = 'invoice-backup-' + date() + '.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href),1000);
+};
+void startSync();
