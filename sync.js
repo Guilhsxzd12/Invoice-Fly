@@ -42,7 +42,7 @@ export function mergeSnapshots(base, local, remote, preferLocal = false) {
   return merged;
 }
 
-export function connectWorkspace({client,initial,read,replace,changed,status}) {
+export function connectWorkspace({client,initial,read,replace,status}) {
   let owner = null;
   let running = false;
   let dirty = false;
@@ -84,26 +84,16 @@ export function connectWorkspace({client,initial,read,replace,changed,status}) {
       status('Sincronização pendente. Tentaremos novamente.');
     } catch (error) {
       status(error.message === 'conflict'
-        ? 'O mesmo registro mudou em outro dispositivo. Sua versão segue salva neste navegador.'
-        : 'Sincronização pendente. Sua cópia permanece neste navegador.',error.message === 'conflict');
+        ? 'O mesmo registro foi editado em outro dispositivo.'
+        : 'Sincronização pendente.',error.message === 'conflict');
     } finally {
       running = false;
       if (owner && (owner !== user || dirty)) void sync();
     }
   }
 
-  function authenticate(session) {
-    const next = session?.user.id ?? null;
-    if (owner === next) return;
-    owner = next;
-    changed(owner);
-    if (owner) void sync();
-    else status('Dados neste navegador · entre para sincronizar');
-  }
-
-  client.auth.onAuthStateChange((_event,session) => setTimeout(() => authenticate(session),0));
   window.addEventListener('online',() => sync());
   window.addEventListener('focus',() => sync());
   setInterval(() => sync(),30000);
-  return { sync, saved() { dirty = true; void sync(); } };
+  return { sync, setOwner(user) { owner = user; if (user) void sync(); }, saved() { dirty = true; void sync(); } };
 }

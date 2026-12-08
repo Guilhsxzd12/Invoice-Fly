@@ -7,8 +7,8 @@ const initial = {
   products:[], clients:[], orcamentos:[], pedidos:[], rates:initialRates, das:[],
   settings:{company:'Videira Vinhoteca', bubblePrice:13000, tapeLength:50}
 };
-let accountKey = localStorage.getItem(key + ':imported') ? key + ':guest' : key;
-let db = loadWorkspace(accountKey);
+let accountKey = null;
+let db = structuredClone(initial);
 let savedWorkspace = structuredClone(db);
 let workspace;
 function loadWorkspace(storageKey) {
@@ -447,29 +447,86 @@ app.addEventListener('input',event => {
     drawResults();
   }
 });
-window.addEventListener('hashchange',() => {filter = ''; activeSettings = ''; close(); show();});
-show();
+window.addEventListener('hashchange',() => {
+  if (accountKey) { filter = ''; activeSettings = ''; close(); show(); }
+});
 
 async function startSync() {
-  const panel = document.querySelector('#account');
-  const authForm = panel.querySelector('form');
+  const shell = document.querySelector('.shell');
+  const access = document.querySelector('#access');
+  const card = access.querySelector('.access-card');
+  const message = document.querySelector('#access-message');
   const state = document.querySelector('#sync-state');
-  const message = panel.querySelector('p');
-  const resolve = panel.querySelector('#keep-local');
-  const logout = panel.querySelector('#logout');
+  const resolve = document.querySelector('#keep-local');
+  const privateRoute = location.pathname.replace(/\/$/,'') === '/acesso';
   const status = (label, conflict = false) => {
     state.textContent = label;
     resolve.hidden = !conflict;
+    if (label !== 'Sincronizando…' && label !== 'Sincronizado') {
+      document.querySelector('#account').open = true;
+    }
   };
+  function lock(label) {
+    workspace?.setOwner(null);
+    accountKey = null;
+    db = structuredClone(initial);
+    savedWorkspace = structuredClone(db);
+    app.replaceChildren();
+    doc.replaceChildren();
+    close();
+    shell.hidden = true;
+    access.hidden = false;
+    message.textContent = label;
+  }
+
   try {
     const {createClient} = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
     const client = createClient(url,publishableKey);
     workspace = connectWorkspace({
       client,initial,status,
       read:() => loadWorkspace(accountKey),
-      changed(user) {
-        if (user) {
+      replace(snapshot) {
+        localStorage.setItem(accountKey,JSON.stringify(snapshot));
+        Object.assign(db,snapshot);
+        savedWorkspace = structuredClone(snapshot);
+        if (app.querySelector('#results')) drawResults();
+        else if (page === 'inicio') home();
+      }
+    });
+    if (privateRoute) {
+      const form = document.createElement('form');
+      form.innerHTML = '<label>E-mail autorizado<input name="email" type="email" autocomplete="email" required></label>' +
+        '<button class="primary">Enviar link de acesso</button>';
+      form.onsubmit = async event => {
+        event.preventDefault();
+        const button = form.querySelector('button');
+        button.disabled = true;
+        try {
+          await client.auth.signInWithOtp({
+            email:form.elements.email.value.trim(),
+            options:{shouldCreateUser:false,emailRedirectTo:location.origin + '/acesso'}
+          });
+          message.textContent = 'Se o endereço tiver acesso, você receberá um link por e-mail.';
+        } catch {
+          message.textContent = 'Não foi possível enviar o link. Tente novamente.';
+        } finally {
+          button.disabled = false;
+        }
+      };
+      card.append(form);
+    }
+    let accessCheck = 0;
+    client.auth.onAuthStateChange((_event,session) => {
+      const check = ++accessCheck;
+      if (!session) return lock(privateRoute ? 'Informe seu e-mail para receber o link.' : 'Acesso restrito.');
+      setTimeout(async () => {
+        try {
+          const user = session.user.id;
+          const {data,error} = await client.from('invoice_owner').select('user_id').eq('user_id',user).maybeSingle();
+          if (accessCheck !== check) return;
+          if (error || !data) return lock(error ? 'Não foi possível confirmar o acesso.' : 'Esta conta não tem acesso ao painel.');
           const nextKey = key + ':' + user;
+          if (accountKey === nextKey) return;
           if (localStorage.getItem(nextKey) == null && !localStorage.getItem(key + ':imported')) {
             const legacy = localStorage.getItem(key);
             if (legacy) {
@@ -477,45 +534,28 @@ async function startSync() {
               localStorage.setItem(key + ':imported',user);
             }
           }
+          db = loadWorkspace(nextKey);
+          savedWorkspace = structuredClone(db);
           accountKey = nextKey;
-        } else {
-          accountKey = localStorage.getItem(key + ':imported') ? key + ':guest' : key;
+          if (privateRoute) history.replaceState(null,'','/');
+          show();
+          access.hidden = true;
+          shell.hidden = false;
+          workspace.setOwner(user);
+        } catch {
+          if (accessCheck === check) lock('Não foi possível abrir o painel.');
         }
-        db = loadWorkspace(accountKey);
-        savedWorkspace = structuredClone(db);
-        authForm.hidden = Boolean(user);
-        logout.hidden = !user;
-        message.textContent = user ? 'Use a mesma conta em todos os seus dispositivos.' : '';
-        close();
-        show();
-      },
-      replace(snapshot) {
-        localStorage.setItem(accountKey,JSON.stringify(snapshot));
-        // Keep the active form and its edits while a background sync completes.
-        Object.assign(db,snapshot);
-        savedWorkspace = structuredClone(snapshot);
-        if (app.querySelector('#results')) drawResults();
-        else if (page === 'inicio') home();
-      }
+      },0);
     });
-    authForm.hidden = false;
-    authForm.onsubmit = async event => {
-      event.preventDefault();
-      const {email,password} = values(authForm);
-      const create = event.submitter?.value === 'create';
-      const result = create
-        ? await client.auth.signUp({email,password})
-        : await client.auth.signInWithPassword({email,password});
-      message.textContent = result.error ? 'Não foi possível acessar. Confira os dados e tente novamente.'
-        : create && !result.data.session ? 'Confira seu e-mail para confirmar a conta.' : '';
-      authForm.elements.password.value = '';
+    document.querySelector('#logout').onclick = async () => {
+      const {error} = await client.auth.signOut({scope:'local'});
+      if (error) status('Não foi possível encerrar a sessão. Tente novamente.');
     };
-    logout.onclick = () => client.auth.signOut();
     resolve.onclick = () => {
       if (confirm('Usar a versão salva neste dispositivo para o registro em conflito?')) void workspace.sync(true);
     };
   } catch {
-    status('Conexão indisponível · dados neste navegador');
+    lock('Não foi possível verificar o acesso. Tente novamente.');
   }
 }
 

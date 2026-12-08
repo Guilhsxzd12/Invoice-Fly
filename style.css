@@ -92,3 +92,10 @@ body { background:#edf3f1; }
   nav { grid-template-columns:repeat(6,minmax(0,1fr)); background:#fbfdfc; }
   main > .top [data-action="new"] { background:#245844; box-shadow:0 5px 16px #24584438; }
 }
+
+.access-wrap { min-height:100dvh; padding:22px; display:grid; place-items:center; }
+.access-card { width:min(100%,420px); padding:26px; margin:0; }
+.access-card h1 { color:var(--ink); font:700 27px/1.2 system-ui,sans-serif; }
+.access-card p { margin-block:10px; }
+.access-card form { display:grid; gap:14px; margin-top:18px; }
+#account:not([open]) { text-align:right; }

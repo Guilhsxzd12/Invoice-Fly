@@ -6,12 +6,18 @@
 <meta name="theme-color" content="#edf1f8">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Gestão de vendas</title>
-<link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css">
-<script type="module" src="app.js"></script>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
 </head>
 <body>
-<div class="shell">
+<section id="access" class="access-wrap">
+  <div class="card access-card">
+    <h1 id="access-title">Painel privado</h1>
+    <p id="access-message" role="status">Verificando acesso…</p>
+  </div>
+</section>
+<div class="shell" hidden>
 <aside>
 
 <nav aria-label="Menu principal">
@@ -25,15 +31,10 @@
 </aside>
 <div class="workspace">
 <details id="account">
-<summary id="sync-state" aria-live="polite">Dados neste navegador · conta</summary>
-<p role="status"></p>
-<form hidden>
-<label>E-mail<input name="email" type="email" autocomplete="email" required></label>
-<label>Senha<input name="password" type="password" autocomplete="current-password" minlength="6" required></label>
-<div class="actions"><button class="primary" value="login">Entrar</button><button value="create">Criar conta</button></div>
-</form>
+<summary>Conta</summary>
+<p id="sync-state" role="status"></p>
 <div class="actions">
-<button id="logout" hidden>Sair</button>
+<button id="logout">Sair</button>
 <button id="keep-local" hidden>Usar minha versão</button>
 <button id="backup">Baixar cópia</button>
 </div>
