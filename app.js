@@ -1,0 +1,356 @@
+import { asCents, brands, channels, decimal, initialRates, MARKUP, money, packaging, rateFor, suggest, totals } from './finance.js';
+
+const key = 'videira-gestao-v1';
+const initial = {
+  products:[], clients:[], orcamentos:[], pedidos:[], rates:initialRates, das:[],
+  settings:{company:'Videira Vinhoteca', bubblePrice:13000, tapeLength:50}
+};
+const db = JSON.parse(localStorage.getItem(key) || 'null') ?? structuredClone(initial);
+const app = document.querySelector('#app');
+const doc = document.querySelector('#documento');
+const names = {orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Ajustes'};
+const methods = {credito:'Crédito', debito:'Débito', boleto:'Boleto', pix:'Pix', dinheiro:'Dinheiro'};
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+})[char]);
+const selected = (value, current) => String(value) === String(current) ? ' selected' : '';
+const options = (rows, current) => rows.map(([id, label]) =>
+  `<option value="${escape(id)}"${selected(id,current)}>${escape(label)}</option>`).join('');
+const input = (label, name, value = '', attrs = '') =>
+  `<label>${label}<input name="${name}" value="${escape(value)}" ${attrs}></label>`;
+const number = (label, name, value, attrs = '') => input(label,name,value,`type="number" min="0" step="0.01" ${attrs}`);
+const select = (label, name, rows, current) =>
+  `<label>${label}<select name="${name}">${options(rows,current)}</select></label>`;
+const id = () => crypto.randomUUID();
+const date = () => new Date().toLocaleDateString('sv-SE');
+const dateLabel = value => value ? value.split('-').reverse().join('/') : '';
+let page;
+let filter = '';
+let month = date().slice(0,7);
+
+function save() {
+  try {
+    localStorage.setItem(key, JSON.stringify(db));
+  } catch (error) {
+    alert('O navegador não conseguiu gravar os dados. Verifique o espaço disponível.');
+    throw error;
+  }
+}
+function header(title, button = '') {
+  return `<div class="top"><h1>${escape(title)}</h1>${button}</div>`;
+}
+function addButton(text) {
+  return `<button class="primary" data-action="new">+ ${text}</button>`;
+}
+function empty(title, description) {
+  return `<section class="card empty"><h2>${title}</h2><p>${description}</p></section>`;
+}
+function form(title, fields, action = 'Salvar') {
+  app.innerHTML = header(title, '<button data-action="back">Voltar</button>') +
+    `<form class="card"><div class="grid">${fields}</div><div id="details" class="details" aria-live="polite"></div>
+    <div class="actions"><button class="primary" type="submit">${action}</button></div></form>`;
+  return app.querySelector('form');
+}
+function searchBar(dates = false) {
+  return `<div class="row filters"><input id="filter" aria-label="Buscar" type="search" placeholder="Buscar" value="${escape(filter)}">
+    ${dates ? `<input id="month" aria-label="Mês" type="month" value="${escape(month)}">` : ''}</div><div id="results"></div>`;
+}
+function matches(value) {
+  return value.toLocaleLowerCase('pt-BR').includes(filter.trim().toLocaleLowerCase('pt-BR'));
+}
+function show() {
+  page = location.hash.slice(1);
+  if (!Object.hasOwn(names,page)) page = 'orcamentos';
+  document.querySelectorAll('nav a').forEach(link => {
+    if (link.hash === '#' + page) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  });
+  if (page === 'config') return settings();
+  const catalog = page === 'produtos' || page === 'clientes';
+  const label = {produtos:'Adicionar produto', clientes:'Adicionar cliente', orcamentos:'Criar orçamento', pedidos:'Registrar pedido'};
+  app.innerHTML = header(names[page], addButton(label[page])) + searchBar(!catalog);
+  drawResults();
+}
+function drawResults() {
+  const results = app.querySelector('#results');
+  if (page === 'produtos' || page === 'clientes') {
+    const isProduct = page === 'produtos';
+    const entries = db[isProduct ? 'products' : 'clients'].filter(entry => matches(entry.name));
+    results.innerHTML = entries.map(entry => `<section class="card row">
+      <div><h2>${escape(entry.name)}</h2><small>${escape(isProduct ? money(entry.price) : entry.phone || entry.email)}</small></div>
+      <button data-action="edit" data-id="${entry.id}">Editar</button></section>`).join('') ||
+      empty(isProduct ? 'Nenhum produto encontrado' : 'Nenhum cliente encontrado', 'Cadastre um item ou altere a busca.');
+    return;
+  }
+  const records = db[page].filter(record =>
+    (!month || record.date.startsWith(month)) && matches(record.client.name + ' ' + record.number));
+  const sum = records.reduce((total, record) => total + totals(record).total, 0);
+  results.innerHTML = `<section class="card summary"><small>${page === 'orcamentos' ? 'Total orçado' : 'Total registrado'}</small>
+    <strong>${money(sum)}</strong><small>${records.length} registro(s)</small></section>` +
+    (records.map(record => `<section class="card row"><div><h2>${escape(record.client.name)}</h2>
+    <small>${escape(record.number)} · ${dateLabel(record.date)}</small></div><div><strong>${money(totals(record).total)}</strong></div>
+    <div class="actions"><button data-action="view" data-id="${record.id}">Abrir</button></div></section>`).join('') ||
+    empty('Nenhum registro encontrado','Use o botão acima para começar.'));
+}
+function payment(values = {}) {
+  return select('Canal', 'channel', Object.entries(channels), values.channel ?? 'link') +
+    select('Forma de pagamento','method',Object.entries(methods), values.method ?? 'credito') +
+    select('Bandeira','brand',brands.map(brand => [brand,brand]),values.brand) +
+    input('Parcelas','installments',values.installments ?? 1,'type="number" min="1" max="24" step="1" required');
+}
+function values(formElement) {
+  return Object.fromEntries(new FormData(formElement));
+}
+function client(entry = {}) {
+  const fields = input('Nome ou razão social','name',entry.name,'required maxlength="150"') +
+    input('CPF ou CNPJ','taxId',entry.taxId) + input('Telefone','phone',entry.phone,'type="tel"') +
+    input('E-mail','email',entry.email,'type="email"') + input('Endereço','address',entry.address);
+  form(entry.id ? 'Editar cliente' : 'Novo cliente', fields).onsubmit = event => {
+    event.preventDefault();
+    const data = values(event.currentTarget);
+    if (!data.name.trim()) return alert('Informe o nome do cliente.');
+    Object.assign(entry, data, {name:data.name.trim()});
+    if (!entry.id) db.clients.push(Object.assign(entry,{id:id()}));
+    save();
+    show();
+  };
+}
+function product(entry = {}) {
+  const fields = input('Nome do produto','name',entry.name,'required maxlength="150"') +
+    input('Descrição','description',entry.description) +
+    number('Custo da garrafa em R$','cost',decimal(entry.cost),'required') +
+    number('Preço de venda em R$','price',decimal(entry.price),'required') + payment(entry.reference);
+  const editor = form(entry.id ? 'Editar produto' : 'Novo produto', fields);
+  const details = editor.querySelector('#details');
+  function recommendation() {
+    const data = values(editor);
+    const pack = packaging(db.settings);
+    const rate = rateFor(db.rates,data);
+    const minimum = data.cost && pack != null ? suggest(asCents(data.cost) + pack,rate) : null;
+    details.innerHTML = minimum == null
+      ? `<p class="notice">${pack == null ? 'Configure as medidas e o custo da embalagem para validar o markup.' : 'Preencha o custo e escolha uma taxa cadastrada.'}</p>`
+      : `<p>Embalagem por garrafa <strong>${money(pack)}</strong></p>
+      <p>Preço mínimo com markup de ${MARKUP}% <strong>${money(minimum)}</strong></p>
+      <p><button type="button" id="use-price">Usar preço sugerido</button></p>`;
+    editor.querySelector('#use-price')?.addEventListener('click', () => { editor.elements.price.value = decimal(minimum); });
+    return minimum;
+  }
+  editor.addEventListener('input',recommendation);
+  recommendation();
+  editor.onsubmit = event => {
+    event.preventDefault();
+    const data = values(editor);
+    const minimum = recommendation();
+    if (!data.name.trim()) return alert('Informe o nome do produto.');
+    if (minimum == null || asCents(data.price) < minimum) return alert('Informe um preço que atenda ao markup mínimo de 25%.');
+    Object.assign(entry, {name:data.name.trim(),description:data.description,cost:asCents(data.cost),
+      price:asCents(data.price),reference:{channel:data.channel,brand:data.brand,method:data.method,installments:Number(data.installments)}});
+    if (!entry.id) db.products.push(Object.assign(entry,{id:id()}));
+    save();
+    show();
+  };
+}
+function transaction() {
+  if (!db.clients.length || !db.products.length) {
+    app.innerHTML = header(page === 'orcamentos' ? 'Novo orçamento' : 'Novo pedido', '<button data-action="back">Voltar</button>') +
+      empty('Cadastre um cliente e um produto', 'Você poderá reutilizar esses dados em seus registros.') +
+      '<div class="actions"><a href="#clientes">Clientes</a><a href="#produtos">Produtos</a></div>';
+    return;
+  }
+  const quote = page === 'orcamentos';
+  const clientOptions = db.clients.map(entry => [entry.id,entry.name]);
+  const fields = select('Cliente','clientId',clientOptions) + input('Data','date',date(),'type="date" required') +
+    (quote ? input('Válido até','validUntil','','type="date"') : '') +
+    '<section class="wide"><h2 class="form-title">Produtos</h2><div id="items"></div><button type="button" id="add-item">+ Produto</button></section>' +
+    number('Desconto em R$','discount','0.00') + input('Transportadora ou serviço','carrier','', 'placeholder="Frenet, Correios…"') +
+    number('Custo do frete em R$','shippingCost','0.00') + number('Frete cobrado em R$','shipping','0.00') +
+    payment() + input('Link Stone (opcional)','paymentLink','','type="url"') +
+    '<label class="wide">Observações<textarea name="notes"></textarea></label>';
+  const editor = form(quote ? 'Novo orçamento' : 'Registrar pedido', fields,quote ? 'Salvar orçamento' : 'Salvar pedido');
+  const list = editor.querySelector('#items');
+  function line() {
+    const row = document.createElement('div');
+    row.className = 'item';
+    row.innerHTML = select('Produto','product',db.products.map(entry => [entry.id,`${entry.name} · ${money(entry.price)}`])) +
+      input('Qtd.','quantity',1,'type="number" min="1" max="10000" step="1" required') +
+      '<button type="button" aria-label="Remover produto">×</button>';
+    row.querySelector('button').onclick = () => { if (list.children.length > 1) row.remove(); refresh(); };
+    list.append(row);
+  }
+  function collect() {
+    const data = values(editor);
+    const pack = packaging(db.settings);
+    const items = [...list.children].map(row => {
+      const item = db.products.find(entry => entry.id === row.querySelector('select').value);
+      return {name:item.name,description:item.description,cost:item.cost,price:item.price,packaging:pack,quantity:Number(row.querySelector('input').value)};
+    });
+    const { logo, company, companyTaxId, companyAddress, companyContact } = db.settings;
+    return {...data, items, client:{...db.clients.find(entry => entry.id === data.clientId)},
+      company:{ logo, company, companyTaxId, companyAddress, companyContact },
+      discount:asCents(data.discount),shipping:asCents(data.shipping),shippingCost:asCents(data.shippingCost),
+      rate:rateFor(db.rates,data) ?? null};
+  }
+  function refresh() {
+    const record = collect();
+    const total = totals(record);
+    editor.querySelector('#details').innerHTML = `<p>Total do cliente <strong>${money(total.total)}</strong></p>` +
+      (record.rate ? `<p>Taxa de pagamento ${money(total.fee)} · Líquido ${money(total.net)}</p>` :
+        '<p class="notice">Taxa a configurar para esta modalidade.</p>') +
+      (total.result == null ? '' : `<p>Resultado estimado ${money(total.result)}${total.markup == null ? '' : ` · Markup ${total.markup.toFixed(2).replace('.',',')}%`}</p>`) +
+      (total.markup != null && total.markup < MARKUP ? '<p class="notice">Markup abaixo de 25%.</p>' : '');
+  }
+  editor.querySelector('#add-item').onclick = () => {line(); refresh();};
+  editor.addEventListener('input',refresh);
+  line();
+  refresh();
+  editor.onsubmit = event => {
+    event.preventDefault();
+    const record = collect();
+    if (record.discount > totals(record).subtotal) return alert('O desconto excede o subtotal dos produtos.');
+    if (record.validUntil && record.validUntil < record.date) return alert('A validade precisa ser igual ou posterior à data.');
+    if (totals(record).markup < MARKUP && totals(record).markup != null) {
+      if (quote) return alert('Ajuste o orçamento para atingir o markup mínimo de 25%.');
+      if (!confirm('O markup ficou abaixo de 25%. Registrar esta venda mesmo assim?')) return;
+    }
+    record.id = id();
+    record.number = `${quote ? 'ORC' : 'PED'}-${String(db[page].length + 1).padStart(4,'0')}`;
+    db[page].unshift(record);
+    save();
+    month = record.date.slice(0,7);
+    filter = '';
+    show();
+  };
+}
+function settings() {
+  const settings = db.settings;
+  app.innerHTML = header('Ajustes') + `<form id="company" class="card"><h2 class="form-title">Empresa e embalagem</h2><div class="grid">
+    ${input('Empresa','company',settings.company,'required')}
+    ${input('CNPJ','companyTaxId',settings.companyTaxId)}
+    ${input('Endereço','companyAddress',settings.companyAddress)}
+    ${input('Contato','companyContact',settings.companyContact)}
+    ${input('Logo do orçamento','logo','','type="file" accept="image/png,image/jpeg,image/webp"')}
+    ${number('Plástico-bolha · preço do rolo (R$)','bubblePrice',decimal(settings.bubblePrice),'required')}
+    ${number('Largura do rolo (m)','bubbleWidth',settings.bubbleWidth)}
+    ${number('Comprimento do rolo (m)','bubbleLength',settings.bubbleLength)}
+    ${number('Largura do corte por garrafa (m)','cutWidth',settings.cutWidth)}
+    ${number('Comprimento do corte por garrafa (m)','cutLength',settings.cutLength)}
+    ${number('Fita · preço por rolo (R$)','tapePrice',decimal(settings.tapePrice))}
+    ${number('Fita por rolo (m)','tapeLength',settings.tapeLength)}
+    ${number('Fita usada por garrafa (m)','tapeUse',settings.tapeUse)}
+    </div><p class="stats">Caixa: R$ 0,00 · ${packaging(settings) == null ? 'Embalagem a configurar' : 'Embalagem por garrafa: ' + money(packaging(settings))}</p>
+    <button class="primary">Salvar dados</button></form>
+    <form id="rate" class="card"><h2 class="form-title">Taxas de pagamento</h2><div class="grid">
+    ${payment()}${number('Percentual (%)','percent','','max="99.99"')}${number('Taxa fixa (R$)','fixed','')}
+    </div><p class="stats">Stone no site em 15 dias. Link no dia seguinte, conforme as capturas.</p>
+    <button class="primary">Salvar taxa</button></form>
+    <details class="card"><summary>Taxas cadastradas</summary><div class="details">${db.rates.map(rate =>
+      `<small>${escape(channels[rate.channel])} · ${escape(rate.brand)} ${escape(methods[rate.method])} ${rate.installments}x · ${rate.percent ?? 0}% + ${money(rate.fixed ?? 0)}</small>`
+    ).join('')}</div></details>
+    <form id="das" class="card"><h2 class="form-title">DAS do MEI</h2><div class="grid">
+    ${input('Competência','period',date().slice(0,7),'type="month" required')}
+    ${number('Valor da guia (R$)','amount','','required')}
+    </div><p class="stats">${db.das.length ? db.das.map(entry => `${escape(entry.period)} · ${money(entry.amount)}`).join(' / ') : 'Informe o valor da sua guia.'}</p>
+    <button class="primary">Salvar DAS</button></form>`;
+  app.querySelector('#company').onsubmit = async event => {
+    event.preventDefault();
+    const data = values(event.currentTarget);
+    const file = data.logo;
+    let logo = settings.logo;
+    if (file.size) {
+      if (!['image/png','image/jpeg','image/webp'].includes(file.type) || file.size > 400000) {
+        return alert('Escolha uma imagem PNG, JPEG ou WebP de até 400 KB.');
+      }
+      logo = await new Promise((resolve,reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
+    }
+    const {company,companyTaxId,companyAddress,companyContact} = data;
+    Object.assign(settings,{company,companyTaxId,companyAddress,companyContact,logo});
+    ['bubbleWidth','bubbleLength','cutWidth','cutLength','tapeLength','tapeUse'].forEach(name => {
+      settings[name] = Number(data[name]) || undefined;
+    });
+    settings.bubblePrice = asCents(data.bubblePrice);
+    settings.tapePrice = data.tapePrice === '' ? undefined : asCents(data.tapePrice);
+    save();
+    show();
+  };
+  app.querySelector('#rate').onsubmit = event => {
+    event.preventDefault();
+    const data = values(event.currentTarget);
+    if (data.method === 'dinheiro') return alert('Pagamento em dinheiro já é tratado sem taxa.');
+    if (data.percent === '' && data.fixed === '') return alert('Informe uma taxa percentual ou fixa.');
+    const index = db.rates.indexOf(rateFor(db.rates,data));
+    const card = data.method === 'credito' || data.method === 'debito';
+    const rate = {channel:data.channel,method:data.method,brand:card ? data.brand : '',
+      installments:data.method === 'credito' ? Number(data.installments) : 1,
+      percent:Number(data.percent),fixed:asCents(data.fixed)};
+    if (index < 0) db.rates.push(rate);
+    else db.rates[index] = rate;
+    save();
+    show();
+  };
+  app.querySelector('#das').onsubmit = event => {
+    event.preventDefault();
+    const {period,amount} = values(event.currentTarget);
+    db.das = db.das.filter(entry => entry.period !== period);
+    db.das.unshift({period,amount:asCents(amount)});
+    save();
+    show();
+  };
+}
+function view(record) {
+  const quote = page === 'orcamentos';
+  const total = totals(record);
+  const info = record.company;
+  const person = record.client;
+  const lines = content => content.filter(Boolean).map(value => `<p>${escape(value)}</p>`).join('');
+  const logo = info.logo && /^data:image\/(png|jpeg|webp);base64,/.test(info.logo)
+    ? `<img src="${escape(info.logo)}" alt="Logo da Videira Vinhoteca">` : '';
+  doc.innerHTML = `<div class="preview-bar"><button data-action="close">Voltar</button>
+    ${quote ? '<button class="primary" data-action="print">Imprimir / salvar PDF</button>' : ''}</div>
+    <article class="doc"><header><div>${logo}<h2>${escape(info.company)}</h2></div>
+    <div><h1>${quote ? 'Orçamento' : 'Pedido'}</h1><p>${escape(record.number)} · ${dateLabel(record.date)}</p>
+    ${record.validUntil ? `<p>Validade ${dateLabel(record.validUntil)}</p>` : ''}</div></header>
+    <section class="parties grid"><div><h2>Empresa</h2>${lines([info.company,info.companyTaxId,info.companyAddress,info.companyContact])}</div>
+    <div><h2>Cliente</h2>${lines([person.name,person.taxId,person.address,person.phone,person.email])}</div></section>
+    <table><thead><tr><th scope="col">Produto</th><th scope="col">Qtd.</th><th scope="col">Unitário</th><th scope="col">Total</th></tr></thead><tbody>
+    ${record.items.map(item => `<tr><td>${escape(item.name)}<br><small>${escape(item.description)}</small></td><td>${item.quantity}</td>
+      <td>${money(item.price)}</td><td>${money(item.price * item.quantity)}</td></tr>`).join('')}</tbody></table>
+    <div class="totals"><p>Subtotal ${money(total.subtotal)}</p>
+    ${record.discount ? `<p>Desconto −${money(record.discount)}</p>` : ''}
+    ${record.shipping ? `<p>Frete ${money(record.shipping)}</p>` : ''}
+    <p><strong>Total ${money(total.total)}</strong></p></div>
+    ${lines([methods[record.method] + (record.method === 'credito' ? ` em ${record.installments}x` : ''), record.carrier,record.paymentLink,record.notes])}
+    ${quote ? '' : `<section class="card">${lines([total.fee == null ? 'Taxa a configurar' : 'Taxa de pagamento ' + money(total.fee),
+      total.result != null ? 'Resultado estimado ' + money(total.result) : '',
+      total.markup != null ? 'Markup ' + total.markup.toFixed(2).replace('.',',') + '%' : ''])}</section>`}
+    <footer><a href="https://videiravinhoteca.shop">videiravinhoteca.shop</a></footer></article>`;
+  doc.hidden = false;
+  document.body.classList.add('preview');
+  window.scrollTo(0,0);
+}
+function close() {
+  doc.hidden = true;
+  document.body.classList.remove('preview');
+}
+document.addEventListener('click',event => {
+  const control = event.target.closest('[data-action]');
+  if (!control) return;
+  const {action,id} = control.dataset;
+  if (action === 'print') return window.print();
+  if (action === 'close') return close();
+  if (action === 'back') return show();
+  if (action === 'view') return view(db[page].find(record => record.id === id));
+  if (page === 'produtos') return product(db.products.find(entry => entry.id === id));
+  if (page === 'clientes') return client(db.clients.find(entry => entry.id === id));
+  transaction();
+});
+app.addEventListener('input',event => {
+  if (event.target.id === 'filter') {filter = event.target.value; drawResults();}
+  if (event.target.id === 'month') {month = event.target.value; drawResults();}
+});
+window.addEventListener('hashchange',() => {filter = ''; close(); show();});
+show();
