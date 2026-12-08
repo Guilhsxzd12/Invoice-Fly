@@ -601,10 +601,16 @@ async function startSync() {
             email:form.elements.email.value.trim(),
             options:{shouldCreateUser:false,emailRedirectTo:location.origin + '/acesso'}
           });
-          paste.open = installed && !error;
-          message.textContent = error
-            ? 'Não foi possível enviar o link. Confira o e-mail ou tente novamente em alguns instantes.'
-            : 'Confira seu e-mail. O link pode levar alguns instantes para chegar.';
+          if (error?.code === 'over_email_send_rate_limit') {
+            message.textContent = 'O serviço atingiu o limite de e-mails. Aguarde a liberação do envio antes de solicitar outro link.';
+          } else if (error?.code === 'over_request_rate_limit' || error?.status === 429) {
+            message.textContent = 'Houve muitas tentativas recentes. Aguarde um pouco antes de pedir outro link.';
+          } else if (error) {
+            message.textContent = 'Não foi possível enviar o link. Confira o e-mail autorizado e tente novamente.';
+          } else {
+            paste.open = installed;
+            message.textContent = 'Confira seu e-mail. O link pode levar alguns instantes para chegar.';
+          }
         } catch {
           message.textContent = 'Não foi possível enviar o link. Tente novamente.';
         } finally {
