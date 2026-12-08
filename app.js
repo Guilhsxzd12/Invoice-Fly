@@ -42,6 +42,13 @@ const dateLabel = value => value ? value.split('-').reverse().join('/') : '';
 let page;
 let filter = '';
 let descending = false;
+let catalogOrder = 'name';
+let catalogRegion = '';
+let catalogSupplier = '';
+let recordWindow = 'month';
+let toolsQuery = '';
+const collator = new Intl.Collator('pt-BR',{sensitivity:'base',numeric:true});
+const normalizeSearch = value => String(value ?? '').normalize('NFD').replace(/\p{Diacritic}/gu,'').toLocaleLowerCase('pt-BR');
 let summaryPeriod = 'today';
 const icons = {
   inicio:'<path d="m3 11 9-8 9 8M5 10v11h5v-6h4v6h5V10"/>',
@@ -58,7 +65,7 @@ const icons = {
   sort:'<path d="M8 19V5L4 9m12-4v14l4-4"/>'
 };
 const icon = name => `<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${icons[name]}</svg>`;
-document.querySelectorAll('nav a').forEach(link => {
+document.querySelectorAll('aside nav a').forEach(link => {
   link.querySelector('span').innerHTML = icon(link.hash.slice(1));
 });
 let month = date().slice(0,7);
@@ -90,17 +97,44 @@ function form(title, fields, action = 'Salvar') {
     <div class="actions form-actions"><button class="primary" type="submit">${action}</button></div></form>`;
   return app.querySelector('form');
 }
-function searchBar(dates = false) {
-  return `${dates ? `<div class="period"><label>${icon('calendar')}<input id="month" aria-label="Mês" type="month" value="${escape(month)}"></label>
-    <button data-action="all-periods" aria-pressed="${!month}">Todos</button></div><div id="overview"></div>` : ''}
-    <div class="row filters"><label class="search">${icon('search')}<input id="filter" aria-label="Buscar" type="search" placeholder="${dates ? 'Buscar cliente ou número' : 'Buscar por nome'}" value="${escape(filter)}"></label>
-    ${dates ? '' : `<button type="button" data-action="sort" aria-label="Inverter ordem alfabética" aria-pressed="${descending}">${icon('sort')}</button>`}</div><div id="results"></div>`;
+function searchField(id, label, placeholder, value = '') {
+  return `<label class="search">${icon('search')}<input id="${id}" aria-label="${label}" type="search"
+    placeholder="${placeholder}" value="${escape(value)}"></label>`;
+}
+function catalogControls() {
+  const sorting = [['name','Nome (A–Z)'],['recent','Mais recentes'],['price','Menor preço de venda']];
+  return `<section class="list-controls">${searchField('filter','Buscar produtos','Nome, região ou fornecedor',filter)}
+    <div class="catalog-controls">${select('Ordenar','catalog-order',sorting,catalogOrder)}
+    <button class="catalog-filter-toggle" type="button" data-action="catalog-filters"
+      aria-controls="catalog-filter-fields" aria-expanded="${Boolean(catalogRegion || catalogSupplier)}">${icon('config')} Filtros</button>
+    <div class="grid" id="catalog-filter-fields"${catalogRegion || catalogSupplier ? '' : ' hidden'}>
+      <label>Região<select name="catalog-region"></select></label>
+      <label>Fornecedor<select name="catalog-supplier"></select></label>
+    </div></div></section><p class="results-count" id="catalog-count" aria-live="polite"></p><div id="results"></div>`;
+}
+function clientControls() {
+  return `<div class="row filters">${searchField('filter','Buscar clientes','Buscar por nome',filter)}
+    <button type="button" data-action="sort" aria-label="Inverter ordem alfabética" aria-pressed="${descending}">${icon('sort')}</button>
+    </div><div id="results"></div>`;
+}
+function historyControls() {
+  return `<nav class="history-switch" aria-label="Histórico de vendas">
+    ${['pedidos','orcamentos'].map(key => `<a href="#${key}"${page === key ? ' aria-current="page"' : ''}>${icon(key)}${names[key]}</a>`).join('')}
+    </nav>
+    <div id="overview" aria-live="polite"></div>
+    <section class="list-controls">
+      ${searchField('filter','Buscar no histórico','Buscar cliente ou número',filter)}
+      <div class="history-filters">
+        ${select('Período','history-period',[['month','Por mês'],['recent','Últimos 7 dias'],['all','Todo o histórico']],recordWindow)}
+        <label id="history-month"${recordWindow === 'month' ? '' : ' hidden'}>Mês<input id="month" type="month" value="${escape(month)}"></label>
+      </div>
+    </section><div id="results"></div>`;
 }
 function listEmpty(title, description) {
   return `<section class="card empty"><span class="empty-icon">${icon(page)}</span><h2>${title}</h2><p>${description}</p></section>`;
 }
 function matches(value) {
-  return value.toLocaleLowerCase('pt-BR').includes(filter.trim().toLocaleLowerCase('pt-BR'));
+  return normalizeSearch(value).includes(normalizeSearch(filter.trim()));
 }
 function show() {
   const [route,section] = location.hash.slice(1).split('/');
@@ -111,7 +145,7 @@ function show() {
   }
   if (page === 'impostos') {page = 'config'; activeSettings = 'das';}
   if (!Object.hasOwn(names,page)) page = 'inicio';
-  document.querySelectorAll('nav a').forEach(link => {
+  document.querySelectorAll('aside nav a').forEach(link => {
     if (link.hash === '#' + (page === 'clientes' ? 'mais' : page)) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   });
@@ -119,9 +153,9 @@ function show() {
   if (page === 'inicio') return home();
   if (page === 'config') return settings();
   if (page === 'mais') return more();
-  const catalog = page === 'produtos' || page === 'clientes';
   const label = {produtos:'Adicionar produto', clientes:'Adicionar cliente', orcamentos:'Criar orçamento', pedidos:'Registrar pedido'};
-  app.innerHTML = header(names[page], addButton(label[page])) + searchBar(!catalog);
+  app.innerHTML = header(names[page], addButton(label[page])) +
+    (page === 'produtos' ? catalogControls() : page === 'clientes' ? clientControls() : historyControls());
   drawResults();
   window.scrollTo(0,0);
   if (section === 'novo') {
@@ -172,45 +206,113 @@ function home() {
       <a class="tool-row" href="#config/freight"><span class="tool-icon">${icon('freight')}</span><span><strong>Frete local</strong><small>Valores de entrega</small></span><span aria-hidden="true">›</span></a>
     </div></section>`;
 }
+const toolGroups = [
+  ['Negócio',[
+    ['orcamentos','Orçamentos','orcamentos'],['pedidos','Pedidos','pedidos'],
+    ['produtos','Produtos','produtos'],['clientes','Clientes','clientes']
+  ]],
+  ['Custos e operação',[
+    ['config/rate','Pagamentos','pedidos'],['config/freight','Frete local','freight'],
+    ['config/pack','Embalagem','produtos'],['impostos','Impostos e DAS','calendar']
+  ]],
+  ['Preferências',[
+    ['config/company','Dados da empresa','config'],['config/account','Minha conta','clientes']
+  ]]
+];
 function more() {
-  app.innerHTML = header('Mais') + `<section class="quick-panel"><div class="quick-heading"><h2>Vendas e cadastros</h2></div>
-    ${shortcutGrid([
-      ['orcamentos','Orçamentos','orcamentos'],['pedidos','Pedidos','pedidos'],
-      ['produtos','Produtos','produtos'],['clientes','Clientes','clientes']
-    ])}</section>
-    <section class="quick-panel"><div class="quick-heading"><h2>Custos e operação</h2></div>
-    ${shortcutGrid([
-      ['config/rate','Pagamentos','pedidos'],['config/freight','Frete local','freight'],
-      ['config/pack','Embalagem','produtos'],['impostos','Impostos','calendar']
-    ])}</section>`;
+  app.innerHTML = header('Mais') +
+    `<section class="tool-search">${searchField('tools-query','Buscar ferramentas','Buscar ferramenta',toolsQuery)}</section>
+      <div id="tools-results" aria-live="polite"></div>`;
+  drawTools();
   window.scrollTo(0,0);
+}
+function drawTools() {
+  const query = normalizeSearch(toolsQuery.trim());
+  app.querySelector('#tools-results').innerHTML = toolGroups.map(([name,entries]) => {
+    const visible = entries.filter(([,label]) => normalizeSearch(name + ' ' + label).includes(query));
+    return visible.length
+      ? `<section class="quick-panel tool-group"><div class="quick-heading"><h2>${name}</h2></div>${shortcutGrid(visible)}</section>`
+      : '';
+  }).join('') || listEmpty('Nenhuma ferramenta encontrada','Tente buscar usando outro termo.');
+}
+function refreshCatalogFilter(key, current, label) {
+  const select = app.querySelector('[name="catalog-' + key + '"]');
+  const values = [...new Set(db.products.map(product => product[key]).filter(Boolean))].sort(collator.compare);
+  const choice = values.includes(current) ? current : '';
+  const choices = ['',...values];
+  if (choices.length !== select.options.length || choices.some((value,index) => select.options[index].value !== value)) {
+    select.replaceChildren(new Option(label,''),
+      ...values.map(value => new Option(value,value)));
+  }
+  select.value = choice;
+  return choice;
+}
+function drawCatalog(results) {
+  catalogRegion = refreshCatalogFilter('region',catalogRegion,'Todas as regiões');
+  catalogSupplier = refreshCatalogFilter('supplier',catalogSupplier,'Todos os fornecedores');
+  const products = db.products.filter(product =>
+    matches([product.name,product.region,product.supplier].filter(Boolean).join(' ')) &&
+    (!catalogRegion || product.region === catalogRegion) && (!catalogSupplier || product.supplier === catalogSupplier));
+  if (catalogOrder === 'recent') products.reverse().sort((a,b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
+  else if (catalogOrder === 'price') products.sort((a,b) => a.price - b.price || collator.compare(a.name,b.name));
+  else products.sort((a,b) => collator.compare(a.name,b.name));
+  app.querySelector('#catalog-count').textContent = `${products.length} de ${db.products.length} produtos`;
+  const panel = app.querySelector('.catalog-filter-toggle');
+  panel.classList.toggle('has-filters',Boolean(catalogRegion || catalogSupplier));
+  const rows = products.map(product => {
+    const details = [product.volume && product.volume + ' mL',product.region,product.supplier].filter(Boolean).join(' · ');
+    return `<button class="product-row" type="button" data-action="edit" data-id="${escape(product.id)}">
+    <span class="tool-icon">${icon('produtos')}</span>
+    <span class="product-row-copy"><strong>${escape(product.name)}</strong>
+      ${details ? `<small>${escape(details)}</small>` : ''}<small>Custo ${money(product.cost)}</small></span>
+    <span class="product-row-price"><strong>${money(product.price)}</strong><small>Venda</small></span>
+    <span class="list-chevron" aria-hidden="true">›</span></button>`;
+  }).join('');
+  results.innerHTML = rows ? `<div class="record-list">${rows}</div>` : listEmpty(
+    db.products.length ? 'Nenhum produto encontrado' : 'Ainda sem produtos',
+    db.products.length ? 'Altere a busca ou os filtros.' : 'Adicione um produto para começar o catálogo.');
+}
+function drawClients(results) {
+  const clients = db.clients.filter(entry => matches(entry.name))
+    .sort((a,b) => (descending ? -1 : 1) * collator.compare(a.name,b.name));
+  results.innerHTML = clients.map(entry => `<section class="card catalog-entry">
+    <span class="tool-icon">${icon('clientes')}</span><div><h2>${escape(entry.name)}</h2>
+    <small>${escape(entry.phone || entry.email)}</small></div>
+    <div class="catalog-end"><button data-action="edit" data-id="${escape(entry.id)}">Editar</button></div></section>`).join('') ||
+    listEmpty(filter ? 'Nenhum resultado' : 'Ainda sem clientes',
+      filter ? 'Tente buscar por outro nome.' : 'Adicione um cliente para usar nos orçamentos e pedidos.');
+}
+function drawHistory(results) {
+  const lastWeek = new Date();
+  lastWeek.setDate(lastWeek.getDate() - 6);
+  const start = lastWeek.toLocaleDateString('sv-SE');
+  const end = date();
+  const records = db[page].filter(record =>
+    (recordWindow === 'recent' ? record.date >= start && record.date <= end :
+      recordWindow === 'all' || !month || record.date.startsWith(month)) &&
+    matches(record.client.name + ' ' + record.number)).sort((a,b) => b.date.localeCompare(a.date));
+  const sum = records.reduce((total,record) => total + totals(record).total,0);
+  app.querySelector('#overview').innerHTML = `<section class="history-stats">
+    <div><small>${page === 'orcamentos' ? 'Total orçado' : 'Total em pedidos'}</small><strong>${money(sum)}</strong></div>
+    <div><small>Registros</small><strong>${records.length}</strong></div></section>`;
+  const days = new Map();
+  for (const record of records) {
+    if (!days.has(record.date)) days.set(record.date,[]);
+    days.get(record.date).push(record);
+  }
+  results.innerHTML = Array.from(days,([day,entries]) => `<section class="history-day"><h2>${dateLabel(day)}</h2>
+    <div class="record-list">${entries.map(record => `<button class="product-row" type="button" data-action="view"
+      data-id="${escape(record.id)}"><span class="tool-icon">${icon(page)}</span>
+      <span class="product-row-copy"><strong>${escape(record.client.name)}</strong><small>${escape(record.number)}</small></span>
+      <span class="product-row-price"><strong>${money(totals(record).total)}</strong></span>
+      <span class="list-chevron" aria-hidden="true">›</span></button>`).join('')}</div></section>`).join('') ||
+    listEmpty('Nenhum registro neste período','Experimente outro período ou limpe a busca.');
 }
 function drawResults() {
   const results = app.querySelector('#results');
-  if (page === 'produtos' || page === 'clientes') {
-    const isProduct = page === 'produtos';
-    const entries = db[isProduct ? 'products' : 'clients'].filter(entry => matches(entry.name))
-      .sort((a,b) => (descending ? -1 : 1) * a.name.localeCompare(b.name,'pt-BR'));
-    results.innerHTML = entries.map(entry => `<section class="card catalog-entry">
-      <span class="tool-icon">${icon(page)}</span><div><h2>${escape(entry.name)}</h2>
-      <small>${escape(isProduct ? [entry.volume && entry.volume + ' mL',entry.region,entry.supplier].filter(Boolean).join(' · ') : entry.phone || entry.email)}</small>
-      ${isProduct ? `<small>Custo ${money(entry.cost)}</small>` : ''}</div>
-      <div class="catalog-end">${isProduct ? `<strong>${money(entry.price)}</strong>` : ''}
-      <button data-action="edit" data-id="${escape(entry.id)}">Editar</button></div></section>`).join('') ||
-      listEmpty(filter ? 'Nenhum resultado' : isProduct ? 'Ainda sem produtos' : 'Ainda sem clientes',
-        filter ? 'Tente buscar por outro nome.' : isProduct ? 'Adicione um produto para usar nos seus orçamentos.' : 'Adicione um cliente para usar nos seus orçamentos e pedidos.');
-    return;
-  }
-  const records = db[page].filter(record =>
-    (!month || record.date.startsWith(month)) && matches(record.client.name + ' ' + record.number));
-  const sum = records.reduce((total, record) => total + totals(record).total, 0);
-  app.querySelector('#overview').innerHTML = `<section class="summary"><small>${page === 'orcamentos' ? 'Total orçado' : 'Total registrado'}</small>
-    <strong>${money(sum)}</strong><small>${records.length} ${records.length === 1 ? 'registro' : 'registros'}</small></section>`;
-  results.innerHTML = records.map(record => `<section class="card row"><div><h2>${escape(record.client.name)}</h2>
-    <small>${escape(record.number)} · ${dateLabel(record.date)}</small></div><div><strong>${money(totals(record).total)}</strong></div>
-    <div class="actions"><button data-action="view" data-id="${record.id}">Abrir</button></div></section>`).join('') ||
-    listEmpty(filter ? 'Nenhum resultado' : page === 'orcamentos' ? 'Ainda sem orçamentos' : 'Ainda sem pedidos',
-      filter ? 'Tente buscar por outro termo.' : page === 'orcamentos' ? 'Crie um orçamento para enviar ao cliente.' : 'Registre uma venda para acompanhar seus pedidos.');
+  if (page === 'produtos') drawCatalog(results);
+  else if (page === 'clientes') drawClients(results);
+  else drawHistory(results);
 }
 function payment(values = {}) {
   return select('Canal', 'channel', Object.entries(channels), values.channel ?? 'link') +
@@ -284,7 +386,7 @@ function product(entry = {}) {
       region:data.region.trim(),supplier:data.supplier.trim()};
     delete product.reference;
     if (entry.id) db.products = db.products.map(current => current.id === entry.id ? product : current);
-    else db.products.push({...product,id:id()});
+    else db.products.push({...product,id:id(),createdAt:new Date().toISOString()});
     save();
     show();
   };
@@ -369,7 +471,8 @@ function transaction() {
     record.number = `${quote ? 'ORC' : 'PED'}-${record.id.slice(0,8).toUpperCase()}`;
     db[page].unshift(record);
     save();
-    month = record.date.slice(0,7);
+    recordWindow = 'month';
+  month = record.date.slice(0,7);
     filter = '';
     show();
   };
@@ -620,7 +723,12 @@ document.addEventListener('click',event => {
     app.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
     return;
   }
-  if (action === 'all-periods') { month = ''; return show(); }
+  if (action === 'catalog-filters') {
+    const fields = app.querySelector('#catalog-filter-fields');
+    fields.hidden = !fields.hidden;
+    control.setAttribute('aria-expanded',String(!fields.hidden));
+    return;
+  }
   if (action === 'sort') {
     descending = !descending;
     control.setAttribute('aria-pressed',String(descending));
@@ -632,15 +740,23 @@ document.addEventListener('click',event => {
   transaction();
 });
 app.addEventListener('input',event => {
-  if (event.target.id === 'filter') {filter = event.target.value; drawResults();}
-  if (event.target.id === 'month') {
-    month = event.target.value;
-    app.querySelector('[data-action="all-periods"]').setAttribute('aria-pressed',String(!month));
-    drawResults();
-  }
+  if (event.target.id === 'filter') { filter = event.target.value; drawResults(); }
+  if (event.target.id === 'tools-query') { toolsQuery = event.target.value; drawTools(); }
+  if (event.target.id === 'month') { month = event.target.value; drawResults(); }
+});
+app.addEventListener('change',event => {
+  const {name,value} = event.target;
+  if (name === 'catalog-order') catalogOrder = value;
+  else if (name === 'catalog-region') catalogRegion = value;
+  else if (name === 'catalog-supplier') catalogSupplier = value;
+  else if (name === 'history-period') {
+    recordWindow = value;
+    app.querySelector('#history-month').hidden = value !== 'month';
+  } else return;
+  drawResults();
 });
 window.addEventListener('hashchange',() => {
-  if (accountKey) { filter = ''; activeSettings = ''; close(); show(); }
+  if (accountKey) { filter = ''; toolsQuery = ''; activeSettings = ''; close(); show(); }
 });
 
 async function startSync() {
