@@ -8,7 +8,7 @@ const initial = {
 const db = JSON.parse(localStorage.getItem(key) || 'null') ?? structuredClone(initial);
 const app = document.querySelector('#app');
 const doc = document.querySelector('#documento');
-const names = {orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Ajustes'};
+const names = {orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Ferramentas'};
 const methods = {credito:'Crédito', debito:'Débito', boleto:'Boleto', pix:'Pix', dinheiro:'Dinheiro'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
@@ -87,6 +87,7 @@ function show() {
   });
   if (page === 'config') return settings();
   const catalog = page === 'produtos' || page === 'clientes';
+  app.dataset.view = page;
   const label = {produtos:'Adicionar produto', clientes:'Adicionar cliente', orcamentos:'Criar orçamento', pedidos:'Registrar pedido'};
   app.innerHTML = header(names[page], addButton(label[page])) + searchBar(!catalog);
   drawResults();
@@ -254,7 +255,7 @@ let activeSettings = '';
 function settings() {
   const settings = db.settings;
   const section = settingsSections.find(([key]) => key === activeSettings);
-  app.innerHTML = header(section?.[1] ?? 'Ajustes', section ? '<button data-action="settings-back">Voltar</button>' : '') + (section ? '' :
+  app.innerHTML = header(section?.[1] ?? 'Ferramentas', section ? '<button data-action="settings-back">Voltar</button>' : '') + (section ? '' :
     `<div class="settings-menu">${settingsSections.map(([key,title,description,symbol]) =>
       `<button class="tool-row" data-action="settings-open" data-id="${key}"><span class="tool-icon">${icon(symbol)}</span><span><strong>${title}</strong><small>${description}</small></span><span aria-hidden="true">›</span></button>`
     ).join('')}</div>`) + `<form id="company" class="card"><h2 class="form-title">Empresa e embalagem</h2><div class="grid">
@@ -349,7 +350,7 @@ function view(record) {
     ? `<img src="${escape(info.logo)}" alt="Logo da Videira Vinhoteca">` : '<img src="https://www.videiravinhoteca.shop/cdn/shop/t/20/assets/videira-logo.svg?v=126240621534845553191794356187" alt="Videira Vinhoteca">';
   doc.innerHTML = `<div class="preview-bar"><button data-action="close">Voltar</button>
     ${quote ? '<button class="primary" data-action="print">Imprimir / salvar PDF</button>' : ''}</div>
-    <article class="doc"><header><div>${logo}<h2>${escape(info.company)}</h2></div>
+    <article class="doc"><header><div>${quote ? logo : ''}<h2>${escape(info.company)}</h2></div>
     <div><h1>${quote ? 'Orçamento' : 'Pedido'}</h1><p>${escape(record.number)} · ${dateLabel(record.date)}</p>
     ${record.validUntil ? `<p>Validade ${dateLabel(record.validUntil)}</p>` : ''}</div></header>
     <section class="parties grid"><div><h2>Empresa</h2>${lines([info.company,info.companyTaxId,info.companyAddress,info.companyContact])}</div>
