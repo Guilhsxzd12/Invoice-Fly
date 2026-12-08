@@ -552,6 +552,8 @@ async function startSync() {
   const state = accountPanel.querySelector('#sync-state');
   const resolve = accountPanel.querySelector('#keep-local');
   const privateRoute = location.pathname.replace(/\/$/,'') === '/acesso';
+  const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  const canSignIn = privateRoute || installed;
   const status = (label, conflict = false) => {
     state.textContent = label;
     resolve.hidden = !conflict;
@@ -586,7 +588,7 @@ async function startSync() {
         else if (page === 'inicio') home();
       }
     });
-    if (privateRoute) {
+    if (canSignIn) {
       const form = document.createElement('form');
       form.innerHTML = '<label>E-mail autorizado<input name="email" type="email" autocomplete="email" required></label>' +
         '<button class="primary">Enviar link de acesso</button>';
@@ -595,23 +597,57 @@ async function startSync() {
         const button = form.querySelector('button');
         button.disabled = true;
         try {
-          await client.auth.signInWithOtp({
+          const {error} = await client.auth.signInWithOtp({
             email:form.elements.email.value.trim(),
             options:{shouldCreateUser:false,emailRedirectTo:location.origin + '/acesso'}
           });
-          message.textContent = 'Se o endereço tiver acesso, você receberá um link por e-mail.';
+          paste.open = installed && !error;
+          message.textContent = error
+            ? 'Não foi possível enviar o link. Confira o e-mail ou tente novamente em alguns instantes.'
+            : 'Confira seu e-mail. O link pode levar alguns instantes para chegar.';
         } catch {
           message.textContent = 'Não foi possível enviar o link. Tente novamente.';
         } finally {
           button.disabled = false;
         }
       };
-      card.append(form);
+      const paste = document.createElement('details');
+      paste.className = 'access-link';
+      paste.innerHTML = '<summary>Usar o link dentro deste app</summary>' +
+        '<p>No e-mail, toque e segure o botão de acesso, copie o endereço sem abri-lo e cole aqui. O link só funciona uma vez.</p>' +
+        '<form><label>Link recebido por e-mail<input name="link" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>' +
+        '<button class="primary">Entrar neste app</button></form>';
+      const redeem = paste.querySelector('form');
+      redeem.onsubmit = async event => {
+        event.preventDefault();
+        const field = redeem.elements.link;
+        const button = redeem.querySelector('button');
+        let link;
+        try { link = new URL(field.value.trim()); } catch {}
+        const token = link?.searchParams.get('token');
+        const type = link?.searchParams.get('type');
+        if (link?.origin !== new URL(url).origin || link.pathname !== '/auth/v1/verify' ||
+          !/^[a-f0-9]{64}$/i.test(token ?? '') || !['signup','magiclink','email'].includes(type)) {
+          message.textContent = 'Cole o endereço original do botão no e-mail de acesso.';
+          return;
+        }
+        field.value = '';
+        button.disabled = true;
+        try {
+          const {error} = await client.auth.verifyOtp({token_hash:token,type});
+          if (error) message.textContent = 'O link venceu ou já foi usado. Peça um novo e copie antes de abrir.';
+        } catch {
+          message.textContent = 'Não foi possível confirmar o link. Tente novamente.';
+        } finally {
+          button.disabled = false;
+        }
+      };
+      card.append(form,paste);
     }
     let accessCheck = 0;
     client.auth.onAuthStateChange((_event,session) => {
       const check = ++accessCheck;
-      if (!session) return lock(privateRoute ? 'Informe seu e-mail para receber o link.' : 'Acesso restrito.');
+      if (!session) return lock(canSignIn ? 'Informe seu e-mail para receber o link.' : 'Acesso restrito.');
       setTimeout(async () => {
         try {
           const user = session.user.id;

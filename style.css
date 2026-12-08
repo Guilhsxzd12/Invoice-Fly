@@ -185,3 +185,7 @@ button:active, .home-tile:active, .prerequisites a:active { filter:brightness(.9
 @media(max-width:730px) {
   nav a:last-child { font-size:clamp(8px,2.2vw,10px); }
 }
+
+.access-link { margin-top:16px; border-top:1px solid var(--line); padding-top:14px; }
+.access-link summary { color:var(--accent); cursor:pointer; font-weight:650; }
+.access-link p { font-size:14px; line-height:1.5; }
