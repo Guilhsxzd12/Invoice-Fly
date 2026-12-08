@@ -23,7 +23,7 @@ function loadWorkspace(storageKey) {
 const app = document.querySelector('#app');
 const accountPanel = document.querySelector('#account');
 const doc = document.querySelector('#documento');
-const names = {inicio:'Início', orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', config:'Configurações'};
+const names = {inicio:'Início', orcamentos:'Orçamentos', pedidos:'Pedidos', produtos:'Produtos', clientes:'Clientes', mais:'Mais', config:'Perfil'};
 const methods = {credito:'Crédito', debito:'Débito', boleto:'Boleto', pix:'Pix', dinheiro:'Dinheiro'};
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
@@ -42,6 +42,7 @@ const dateLabel = value => value ? value.split('-').reverse().join('/') : '';
 let page;
 let filter = '';
 let descending = false;
+let summaryPeriod = 'today';
 const icons = {
   inicio:'<path d="m3 11 9-8 9 8M5 10v11h5v-6h4v6h5V10"/>',
   orcamentos:'<path d="M7 3h8l4 4v14H5V3h2zm7 0v5h5M8 12h8m-8 4h6"/>',
@@ -49,6 +50,8 @@ const icons = {
   produtos:'<path d="M9 3h6m-5 0v6l-3 4v8h10v-8l-3-4V3m-7 12h10"/>',
   clientes:'<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
   config:'<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
+  mais:'<rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/>',
+  plus:'<path d="M12 5v14M5 12h14"/><rect x="3" y="3" width="18" height="18" rx="5"/>',
   search:'<circle cx="10" cy="10" r="5"/><path d="m14 14 5 5"/>',
   freight:'<path d="M3 5h12v12H3zm12 5h3l3 3v4h-6M5 17a2 2 0 1 0 4 0m6 0a2 2 0 1 0 4 0"/>',
   calendar:'<rect x="4" y="6" width="16" height="15" rx="3"/><path d="M8 3v6m8-6v6M4 11h16"/>',
@@ -100,43 +103,86 @@ function matches(value) {
   return value.toLocaleLowerCase('pt-BR').includes(filter.trim().toLocaleLowerCase('pt-BR'));
 }
 function show() {
-  page = location.hash.slice(1);
+  const [route,section] = location.hash.slice(1).split('/');
+  page = route;
+  if (page === 'config' && section && settingsGroups.some(([,rows]) => rows.some(([key]) => key === section))) {
+    activeSettings = section;
+    history.replaceState(null,'','#config');
+  }
   if (page === 'impostos') {page = 'config'; activeSettings = 'das';}
   if (!Object.hasOwn(names,page)) page = 'inicio';
   document.querySelectorAll('nav a').forEach(link => {
-    if (link.hash === '#' + page) link.setAttribute('aria-current','page');
+    if (link.hash === '#' + (page === 'clientes' ? 'mais' : page)) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');
   });
   app.dataset.view = page;
   if (page === 'inicio') return home();
   if (page === 'config') return settings();
+  if (page === 'mais') return more();
   const catalog = page === 'produtos' || page === 'clientes';
   const label = {produtos:'Adicionar produto', clientes:'Adicionar cliente', orcamentos:'Criar orçamento', pedidos:'Registrar pedido'};
   app.innerHTML = header(names[page], addButton(label[page])) + searchBar(!catalog);
   drawResults();
   window.scrollTo(0,0);
+  if (section === 'novo') {
+    history.replaceState(null,'','#' + page);
+    app.querySelector('[data-action="new"]').click();
+  }
+}
+const homeShortcuts = [
+  ['orcamentos/novo','Novo orçamento','orcamentos'],
+  ['pedidos/novo','Registrar pedido','pedidos'],
+  ['produtos/novo','Novo produto','plus'],
+  ['clientes','Clientes','clientes'],
+  ['produtos','Catálogo','produtos'],
+  ['impostos','DAS do MEI','calendar']
+];
+function shortcutGrid(entries) {
+  return `<div class="shortcut-grid">${entries.map(([route,label,symbol],index) =>
+    `<a class="shortcut" href="#${route}"><span class="shortcut-symbol tint-${index % 6}">${icon(symbol)}</span><strong>${label}</strong></a>`
+  ).join('')}</div>`;
+}
+function companyCard(heading = 'h1') {
+  const company = db.settings.company || 'Videira Vinhoteca';
+  const initials = company.trim().split(/\s+/).slice(0,2).map(word => word[0] ?? '').join('').toLocaleUpperCase('pt-BR');
+  return `<span class="company-avatar" aria-hidden="true">${escape(initials)}</span><div><${heading}>${escape(company)}</${heading}></div>`;
 }
 function home() {
-  const period = date().slice(0,7);
+  const today = date();
+  const period = summaryPeriod === 'today' ? today : today.slice(0,7);
   const sales = db.pedidos.filter(record => record.date.startsWith(period));
-  const monthLabel = new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric'}).format(new Date());
-  const shortcuts = [
-    ['orcamentos','Crie e consulte propostas'],['pedidos','Registre suas vendas'],
-    ['clientes','Consulte seus contatos'],['produtos','Acesse seu catálogo']
-  ];
   const quotes = db.orcamentos.filter(record => record.date.startsWith(period));
-  const pending = quotes.reduce((total,record) => total + totals(record).total,0);
-  app.innerHTML = header('Meu negócio', '<a class="header-shortcut" href="#config" aria-label="Configurações">' + icon('config') + '</a>') +
-    `<section class="home-summary" aria-label="Resumo do mês">
-    <div class="home-total"><p>Vendas em ${escape(monthLabel)}</p>
-    <strong>${money(sales.reduce((sum,record) => sum + totals(record).total,0))}</strong>
-    <small>${sales.length} ${sales.length === 1 ? 'pedido registrado' : 'pedidos registrados'}</small></div>
-    <div class="home-quotes"><span>${icon('orcamentos')} Em orçamentos</span><strong>${money(pending)}</strong></div>
-    </section><section class="home-workflows" aria-label="Atalhos"><h2>Acesso rápido</h2><div class="home-grid">
-    ${shortcuts.map(([key,description]) => `<a class="card home-tile" href="#${key}"><span class="tool-icon">${icon(key)}</span>
-      <div><h2>${names[key]}</h2><small>${description}</small></div><span class="shortcut-arrow" aria-hidden="true">›</span></a>`).join('')}</div></section>
-    <a class="card das-shortcut" href="#impostos"><span class="tool-icon">${icon('calendar')}</span>
-    <span><strong>DAS do MEI</strong><small>${db.das.length ? 'Consultar guias por competência' : 'Cadastrar valor da guia'}</small></span></a>`;
+  const totalFor = records => money(records.reduce((sum,record) => sum + totals(record).total,0));
+  app.innerHTML = `<header class="home-head">${companyCard()}
+    <a class="header-shortcut" href="#config" aria-label="Perfil">${icon('config')}</a></header>
+    <section class="dashboard-summary" aria-label="Resumo financeiro">
+      <div class="dashboard-bar"><h2>Resumo ${summaryPeriod === 'today' ? 'de hoje' : 'do mês'}</h2>
+      <div class="summary-period" aria-label="Período do resumo">
+        <button data-action="dashboard-period" data-id="today" aria-pressed="${summaryPeriod === 'today'}">Hoje</button>
+        <button data-action="dashboard-period" data-id="month" aria-pressed="${summaryPeriod === 'month'}">Mês</button>
+      </div></div>
+      <div class="dashboard-metrics">
+        <a href="#pedidos"><span>${icon('pedidos')} Vendas</span><strong>${totalFor(sales)}</strong><small>${sales.length} ${sales.length === 1 ? 'pedido' : 'pedidos'}</small></a>
+        <a href="#orcamentos"><span>${icon('orcamentos')} Orçamentos</span><strong>${totalFor(quotes)}</strong><small>${quotes.length} ${quotes.length === 1 ? 'orçamento' : 'orçamentos'}</small></a>
+      </div>
+    </section>
+    <section class="quick-panel"><div class="quick-heading"><h2>Acesso rápido</h2><a href="#mais">Ver ferramentas</a></div>${shortcutGrid(homeShortcuts)}</section>
+    <section class="operational-panel"><h2>Configurações do negócio</h2><div class="settings-menu">
+      <a class="tool-row" href="#config/rate"><span class="tool-icon">${icon('pedidos')}</span><span><strong>Taxas de pagamento</strong><small>Stone por modalidade</small></span><span aria-hidden="true">›</span></a>
+      <a class="tool-row" href="#config/freight"><span class="tool-icon">${icon('freight')}</span><span><strong>Frete local</strong><small>Valores de entrega</small></span><span aria-hidden="true">›</span></a>
+    </div></section>`;
+}
+function more() {
+  app.innerHTML = header('Mais') + `<section class="quick-panel"><div class="quick-heading"><h2>Vendas e cadastros</h2></div>
+    ${shortcutGrid([
+      ['orcamentos','Orçamentos','orcamentos'],['pedidos','Pedidos','pedidos'],
+      ['produtos','Produtos','produtos'],['clientes','Clientes','clientes']
+    ])}</section>
+    <section class="quick-panel"><div class="quick-heading"><h2>Custos e operação</h2></div>
+    ${shortcutGrid([
+      ['config/rate','Pagamentos','pedidos'],['config/freight','Frete local','freight'],
+      ['config/pack','Embalagem','produtos'],['impostos','Impostos','calendar']
+    ])}</section>`;
   window.scrollTo(0,0);
 }
 function drawResults() {
@@ -284,9 +330,9 @@ function transaction() {
       return {name:item.name,description:item.description,cost:item.cost,price:item.price,
         packaging:productPackaging(item,db.settings) ?? 0,tax:item.tax ?? db.settings.defaultTax ?? 0,quantity:Number(row.querySelector('input').value)};
     });
-    const { logo, company, companyTaxId, companyAddress, companyContact } = db.settings;
+    const { logo, company, companyTaxId, companyAddress, companyContact, companyEmail } = db.settings;
     return {...data, items, client:{...db.clients.find(entry => entry.id === data.clientId)},
-      company:{ logo, company, companyTaxId, companyAddress, companyContact },
+      company:{ logo, company, companyTaxId, companyAddress, companyContact, companyEmail },
       discount:asCents(data.discount),shipping:asCents(data.shipping),shippingCost:asCents(data.shippingCost),
       rate:rateFor(db.rates,data) ?? null};
   }
@@ -346,9 +392,11 @@ let activeSettings = '';
 function settings() {
   const settings = db.settings;
   const section = settingsGroups.flatMap(([,rows]) => rows).find(([key]) => key === activeSettings);
-  app.innerHTML = header(section?.[1] ?? 'Configurações', section ? '<button data-action="settings-back">Voltar</button>' : '');
+  app.innerHTML = header(section?.[1] ?? 'Perfil', section ? '<button data-action="settings-back">Voltar</button>' : '');
   window.scrollTo(0,0);
   if (!section) {
+    app.insertAdjacentHTML('beforeend', `<section class="card profile-company">${companyCard('h2')}
+      <a href="#config/account" class="header-shortcut" aria-label="Configurações da conta">${icon('clientes')}</a></section>`);
     app.insertAdjacentHTML('beforeend', settingsGroups.map(([label,rows]) =>
       `<section class="settings-group"><h2>${label}</h2><div class="card settings-menu">${rows.map(([key,title,description,symbol]) =>
         `<button class="tool-row" data-action="settings-open" data-id="${key}"><span class="tool-icon">${icon(symbol)}</span><span><strong>${title}</strong><small>${description}</small></span><span aria-hidden="true">›</span></button>`
@@ -367,7 +415,8 @@ function settings() {
     ${input('Empresa','company',settings.company,'required')}
     ${input('CNPJ','companyTaxId',settings.companyTaxId)}
     ${input('Endereço','companyAddress',settings.companyAddress)}
-    ${input('Contato','companyContact',settings.companyContact)}
+    ${input('Telefone ou contato','companyContact',settings.companyContact)}
+    ${input('E-mail da empresa','companyEmail',settings.companyEmail,'type="email"')}
     ${input('Logo do orçamento','logo','','type="file" accept="image/png,image/jpeg,image/webp"')}
     </div><div class="form-actions"><button class="primary">Salvar dados</button></div></form>
     <form id="pack" class="card"><div class="grid">
@@ -423,8 +472,8 @@ function settings() {
         reader.readAsDataURL(file);
       });
     }
-    const {company,companyTaxId,companyAddress,companyContact} = data;
-    Object.assign(db.settings,{company,companyTaxId,companyAddress,companyContact,logo});
+    const {company,companyTaxId,companyAddress,companyContact,companyEmail} = data;
+    Object.assign(db.settings,{company,companyTaxId,companyAddress,companyContact,companyEmail,logo});
     save();
     show();
   };
@@ -479,18 +528,58 @@ function settings() {
     show();
   };
 }
+const documentLines = content => content.filter(Boolean).map(value => `<p>${escape(value)}</p>`).join('');
+function quoteDocument(record) {
+  const {company,client:person} = record;
+  const total = totals(record);
+  const hasLogo = company.logo && /^data:image\/(png|jpeg|webp);base64,/.test(company.logo);
+  const logo = hasLogo ? company.logo : '/videira-logo.svg';
+  const payment = methods[record.method] ?
+    methods[record.method] + (record.method === 'credito' ? ` em ${record.installments}x` : '') : '';
+  const details = documentLines([payment,record.carrier,record.paymentLink,record.notes]);
+  return `<article class="doc quote-doc">
+    <header class="quote-header">
+      <div class="quote-brand"><img class="${hasLogo ? '' : 'quote-logo-default'}" src="${escape(logo)}" alt="Logo da Videira Vinhoteca">
+        <div><h2>${escape(company.company)}</h2>
+        ${documentLines([company.companyTaxId,company.companyAddress,company.companyContact,company.companyEmail])}</div>
+      </div>
+      <div class="quote-meta"><h1>Orçamento</h1><strong>${escape(record.number)}</strong>
+        <p>Emissão <b>${dateLabel(record.date)}</b></p>
+        ${record.validUntil ? `<p>Validade <b>${dateLabel(record.validUntil)}</b></p>` : ''}
+      </div>
+    </header>
+    <section class="quote-customer"><span>Cliente</span><h2>${escape(person.name)}</h2>
+      ${documentLines([person.taxId,person.address,person.phone,person.email])}</section>
+    <table class="quote-items">
+      <thead><tr><th scope="col">Nº</th><th scope="col">Produto</th><th scope="col">Unitário</th>
+      <th scope="col">Qtd.</th><th scope="col">Total</th></tr></thead>
+      <tbody>${record.items.map((item,index) => `<tr><td>${index + 1}</td>
+        <td><strong>${escape(item.name)}</strong>${item.description ? `<small>${escape(item.description)}</small>` : ''}</td>
+        <td>${money(item.price)}</td><td>${item.quantity}</td><td><strong>${money(item.price * item.quantity)}</strong></td>
+      </tr>`).join('')}</tbody>
+    </table>
+    <section class="quote-bottom">
+      ${details ? `<div class="quote-details"><h2>Condições</h2>${details}</div>` : ''}
+      <dl class="quote-totals">
+        <div><dt>Subtotal</dt><dd>${money(total.subtotal)}</dd></div>
+        ${record.discount ? `<div><dt>Desconto</dt><dd>−${money(record.discount)}</dd></div>` : ''}
+        ${record.shipping ? `<div><dt>Frete</dt><dd>${money(record.shipping)}</dd></div>` : ''}
+        <div class="quote-total"><dt>Total</dt><dd>${money(total.total)}</dd></div>
+      </dl>
+    </section>
+    <footer><strong>Agradecemos pela preferência!</strong><a href="https://videiravinhoteca.shop">videiravinhoteca.shop</a></footer>
+  </article>`;
+}
 function view(record) {
   const quote = page === 'orcamentos';
   const total = totals(record);
   const info = record.company;
   const person = record.client;
-  const lines = content => content.filter(Boolean).map(value => `<p>${escape(value)}</p>`).join('');
-  const logo = info.logo && /^data:image\/(png|jpeg|webp);base64,/.test(info.logo)
-    ? `<img src="${escape(info.logo)}" alt="Logo da Videira Vinhoteca">` : '<img src="https://www.videiravinhoteca.shop/cdn/shop/t/20/assets/videira-logo.svg?v=126240621534845553191794356187" alt="Videira Vinhoteca">';
+  const lines = documentLines;
   doc.innerHTML = `<div class="preview-bar"><button data-action="close">Voltar</button>
     ${quote ? '<button class="primary" data-action="print">Imprimir / salvar PDF</button>' : ''}</div>
-    <article class="doc"><header><div>${quote ? logo : ''}<h2>${escape(info.company)}</h2></div>
-    <div><h1>${quote ? 'Orçamento' : 'Pedido'}</h1><p>${escape(record.number)} · ${dateLabel(record.date)}</p>
+    ${quote ? quoteDocument(record) : `<article class="doc"><header><div><h2>${escape(info.company)}</h2></div>
+    <div><h1>Pedido</h1><p>${escape(record.number)} · ${dateLabel(record.date)}</p>
     ${record.validUntil ? `<p>Validade ${dateLabel(record.validUntil)}</p>` : ''}</div></header>
     <section class="parties grid"><div><h2>Empresa</h2>${lines([info.company,info.companyTaxId,info.companyAddress,info.companyContact])}</div>
     <div><h2>Cliente</h2>${lines([person.name,person.taxId,person.address,person.phone,person.email])}</div></section>
@@ -502,10 +591,10 @@ function view(record) {
     ${record.shipping ? `<p>Frete ${money(record.shipping)}</p>` : ''}
     <p><strong>Total ${money(total.total)}</strong></p></div>
     ${lines([methods[record.method] + (record.method === 'credito' ? ` em ${record.installments}x` : ''), record.carrier,record.paymentLink,record.notes])}
-    ${quote ? '' : `<section class="card">${lines([total.fee == null ? 'Taxa a configurar' : 'Taxa de pagamento ' + money(total.fee),
+    <section class="card">${lines([total.fee == null ? 'Taxa a configurar' : 'Taxa de pagamento ' + money(total.fee),
       total.result != null ? 'Resultado estimado ' + money(total.result) : '',
-      total.markup != null ? 'Markup ' + total.markup.toFixed(2).replace('.',',') + '%' : ''])}</section>`}
-    <footer><a href="https://videiravinhoteca.shop">videiravinhoteca.shop</a></footer></article>`;
+      total.markup != null ? 'Markup ' + total.markup.toFixed(2).replace('.',',') + '%' : ''])}</section>
+    <footer><a href="https://videiravinhoteca.shop">videiravinhoteca.shop</a></footer></article>`}`;
   doc.hidden = false;
   document.body.classList.add('preview');
   window.scrollTo(0,0);
@@ -524,6 +613,12 @@ document.addEventListener('click',event => {
   if (action === 'settings-open' || action === 'settings-back') {
     activeSettings = action === 'settings-open' ? id : '';
     return settings();
+  }
+  if (action === 'dashboard-period') {
+    summaryPeriod = id;
+    home();
+    app.querySelector('[aria-pressed="true"]')?.focus({preventScroll:true});
+    return;
   }
   if (action === 'all-periods') { month = ''; return show(); }
   if (action === 'sort') {
