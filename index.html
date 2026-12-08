@@ -8,7 +8,7 @@
 <title>Gestão de vendas</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/style.css?v=20261208-4">
-<script type="module" src="/app.js?v=20261208-4"></script>
+<script type="module" src="/app.js?v=20261208-5"></script>
 </head>
 <body>
 <section id="access" class="access-wrap">
@@ -33,6 +33,13 @@
 <details id="account" hidden>
 <summary>Conta</summary>
 <p id="sync-state" role="status"></p>
+<form id="change-password">
+  <h2>Alterar senha</h2>
+  <label>Nova senha<input name="password" type="password" autocomplete="new-password" minlength="6" required></label>
+  <label>Confirmar nova senha<input name="confirmation" type="password" autocomplete="new-password" minlength="6" required></label>
+  <button type="submit" class="primary">Salvar nova senha</button>
+  <p role="status"></p>
+</form>
 <div class="actions">
 <button id="logout">Sair</button>
 <button id="keep-local" hidden>Usar minha versão</button>

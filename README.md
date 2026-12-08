@@ -20,14 +20,14 @@ Entre com a mesma conta em todos os dispositivos para sincronizar os dados pelo 
 
 ## Acesso privado
 
-A página inicial exige uma sessão autorizada. O formulário de link por e-mail fica em `/acesso`. A Vercel serve essa rota pelo rewrite em `vercel.json`.
+A página inicial exige uma sessão autorizada. O formulário de e-mail e senha fica em `/acesso` e no app instalado. A Vercel serve essa rota pelo rewrite em `vercel.json`.
 
-Em um projeto novo, aplique `supabase-schema.sql` e depois `supabase-private-access.sql` seguido de `supabase-owner-email-login.sql` e `supabase-owner-password.sql`. No Supabase Auth, desative o cadastro público, configure a URL do site e adicione a URL de produção com o caminho `/acesso` aos redirecionamentos permitidos. Convide o titular pelo painel do Supabase e autorize exclusivamente o UUID da conta convidada:
+Em um projeto novo, aplique `supabase-schema.sql` e depois `supabase-private-access.sql` seguido de `supabase-owner-email-login.sql`, `supabase-owner-password.sql` e `supabase-password-only.sql`. No Supabase Auth, desative o cadastro público e crie a conta com senha pelo painel administrativo. Autorize exclusivamente o UUID do titular:
 
 ```sql
-insert into public.invoice_owner (user_id) values ('UUID_DA_CONTA_AUTORIZADA');
+insert into public.invoice_owner (user_id, password_ready) values ('UUID_DA_CONTA_AUTORIZADA', true);
 ```
 
 Enquanto não houver titular autorizado, o app permanece bloqueado. A sessão é exigida tanto para exibir o painel quanto para ler ou gravar no banco.
 
-No primeiro acesso, o titular confirma o e-mail e define uma senha. Depois, pode entrar por senha no endereço privado ou no web app instalado. O link por e-mail permanece disponível como alternativa de acesso.
+O titular pode trocar sua senha em Configurações → Conta.

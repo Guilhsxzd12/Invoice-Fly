@@ -553,7 +553,6 @@ async function startSync() {
   const access = document.querySelector('#access');
   const card = access.querySelector('.access-card');
   const message = document.querySelector('#access-message');
-  const accessTitle = document.querySelector('#access-title');
   const state = accountPanel.querySelector('#sync-state');
   const resolve = accountPanel.querySelector('#keep-local');
   const privateRoute = location.pathname.replace(/\/$/,'') === '/acesso';
@@ -581,7 +580,7 @@ async function startSync() {
 
   try {
     const {createClient} = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
-    const client = createClient(url,publishableKey);
+    const client = createClient(url,publishableKey,{auth:{detectSessionInUrl:false}});
     workspace = connectWorkspace({
       client,initial,status,
       read:() => loadWorkspace(accountKey),
@@ -593,13 +592,6 @@ async function startSync() {
         else if (page === 'inicio') home();
       }
     });
-    const signIn = document.createElement('div');
-    const setup = document.createElement('form');
-    setup.hidden = true;
-    setup.innerHTML = '<label>Nova senha<input name="password" type="password" autocomplete="new-password" minlength="6" required></label>' +
-      '<label>Confirmar senha<input name="confirmation" type="password" autocomplete="new-password" minlength="6" required></label>' +
-      '<button class="primary">Criar senha e entrar</button>';
-    card.append(signIn,setup);
     if (canSignIn) {
       const passwordForm = document.createElement('form');
       passwordForm.innerHTML = '<label>E-mail<input name="email" type="email" autocomplete="username" required></label>' +
@@ -614,7 +606,7 @@ async function startSync() {
           const {error} = await client.auth.signInWithPassword({email:email.trim(),password});
           if (error) message.textContent = error.status === 429
             ? 'Houve muitas tentativas. Aguarde antes de tentar de novo.'
-            : 'Não foi possível entrar. Confira a senha ou use o link de acesso por e-mail.';
+            : 'Não foi possível entrar. Confira o e-mail e a senha.';
           else passwordForm.reset();
         } catch {
           message.textContent = 'Não foi possível conectar. Tente novamente.';
@@ -622,97 +614,17 @@ async function startSync() {
           button.disabled = false;
         }
       };
-      signIn.append(passwordForm);
-      const emailAccess = document.createElement('details');
-      emailAccess.className = 'access-link';
-      emailAccess.innerHTML = '<summary>Primeiro acesso ou acesso por e-mail</summary>';
-      const form = document.createElement('form');
-      form.innerHTML = '<label>E-mail autorizado<input name="email" type="email" autocomplete="email" required></label>' +
-        '<button class="primary">Enviar link de acesso</button>';
-      form.onsubmit = async event => {
-        event.preventDefault();
-        const button = form.querySelector('button');
-        button.disabled = true;
-        try {
-          const {error} = await client.auth.signInWithOtp({
-            email:form.elements.email.value.trim(),
-            options:{shouldCreateUser:false,emailRedirectTo:location.origin + '/acesso'}
-          });
-          if (error?.code === 'over_email_send_rate_limit') {
-            message.textContent = 'O serviço atingiu o limite de e-mails. Aguarde a liberação do envio antes de solicitar outro link.';
-          } else if (error?.code === 'over_request_rate_limit' || error?.status === 429) {
-            message.textContent = 'Houve muitas tentativas recentes. Aguarde um pouco antes de pedir outro link.';
-          } else if (error) {
-            message.textContent = 'Não foi possível enviar o link. Confira o e-mail autorizado e tente novamente.';
-          } else {
-            paste.open = installed;
-            message.textContent = 'Confira seu e-mail. O link pode levar alguns instantes para chegar.';
-          }
-        } catch {
-          message.textContent = 'Não foi possível enviar o link. Tente novamente.';
-        } finally {
-          button.disabled = false;
-        }
-      };
-      const paste = document.createElement('details');
-      paste.className = 'access-link';
-      paste.innerHTML = '<summary>Usar o link dentro deste app</summary>' +
-        '<p>No e-mail, toque e segure o botão de acesso, copie o endereço sem abri-lo e cole aqui. O link só funciona uma vez.</p>' +
-        '<form><label>Link recebido por e-mail<input name="link" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>' +
-        '<button class="primary">Entrar neste app</button></form>';
-      const redeem = paste.querySelector('form');
-      redeem.onsubmit = async event => {
-        event.preventDefault();
-        const field = redeem.elements.link;
-        const button = redeem.querySelector('button');
-        let link;
-        try { link = new URL(field.value.trim()); } catch {}
-        const token = link?.searchParams.get('token') ?? link?.searchParams.get('token_hash');
-        const type = link?.searchParams.get('type');
-        if (link?.origin !== new URL(url).origin || link.pathname !== '/auth/v1/verify' ||
-          !token || !['signup','magiclink','email'].includes(type)) {
-          message.textContent = 'Cole o endereço original do botão no e-mail de acesso.';
-          return;
-        }
-        field.value = '';
-        button.disabled = true;
-        try {
-          const {error} = await client.auth.verifyOtp({token_hash:token,type});
-          if (error) message.textContent = 'O link venceu ou já foi usado. Peça um novo e copie antes de abrir.';
-        } catch {
-          message.textContent = 'Não foi possível confirmar o link. Tente novamente.';
-        } finally {
-          button.disabled = false;
-        }
-      };
-      emailAccess.append(form,paste);
-      signIn.append(emailAccess);
+      card.append(passwordForm);
     }
     let accessCheck = 0;
-    let savingPassword = false;
     async function checkAccess(session) {
       const check = ++accessCheck;
-      if (!session) {
-        setup.hidden = true;
-        signIn.hidden = false;
-        accessTitle.textContent = 'Painel privado';
-        lock(canSignIn ? 'Entre com a senha ou confirme o primeiro acesso por e-mail.' : 'Acesso restrito.');
-        return;
-      }
+      if (!session) return lock(canSignIn ? 'Entre com seu e-mail e senha.' : 'Acesso restrito.');
       try {
         const user = session.user.id;
         const {data,error} = await client.from('invoice_owner').select('user_id,password_ready').eq('user_id',user).maybeSingle();
         if (accessCheck !== check) return;
-        if (error || !data) return lock(error ? 'Não foi possível confirmar o acesso.' : 'Esta conta não tem acesso ao painel.');
-        if (!data.password_ready) {
-          if (!savingPassword) {
-            lock('Escolha a senha que você usará nos próximos acessos.');
-            signIn.hidden = true;
-            setup.hidden = false;
-            accessTitle.textContent = 'Crie sua senha';
-          }
-          return;
-        }
+        if (error || !data?.password_ready) return lock(error ? 'Não foi possível confirmar o acesso.' : 'Esta conta não tem acesso ao painel.');
         const nextKey = key + ':' + user;
         if (accountKey === nextKey) return;
         if (localStorage.getItem(nextKey) == null && !localStorage.getItem(key + ':imported')) {
@@ -725,7 +637,6 @@ async function startSync() {
         db = loadWorkspace(nextKey);
         savedWorkspace = structuredClone(db);
         accountKey = nextKey;
-        setup.reset();
         show();
         access.hidden = true;
         shell.hidden = false;
@@ -734,44 +645,32 @@ async function startSync() {
         if (accessCheck === check) lock('Não foi possível abrir o painel.');
       }
     }
-    setup.onsubmit = async event => {
+    const changePassword = accountPanel.querySelector('#change-password');
+    const passwordStatus = changePassword.querySelector('[role="status"]');
+    changePassword.onsubmit = async event => {
       event.preventDefault();
-      const {password,confirmation} = values(setup);
+      const {password,confirmation} = values(changePassword);
       if (password !== confirmation) {
-        message.textContent = 'As senhas precisam ser iguais.';
+        passwordStatus.textContent = 'As senhas precisam ser iguais.';
         return;
       }
-      const button = setup.querySelector('button');
+      const button = changePassword.querySelector('button');
       button.disabled = true;
-      savingPassword = true;
       try {
         const {error} = await client.auth.updateUser({password});
-        if (error && error.code !== 'same_password') {
-          message.textContent = error.code === 'weak_password' ? 'Escolha uma senha mais forte.'
-            : error.code === 'reauthentication_needed' ? 'Confirme o acesso com um novo link antes de criar a senha.'
-            : 'Não foi possível salvar a senha. Confira os requisitos ou tente novamente.';
-          if (error.code === 'reauthentication_needed' && canSignIn) {
-            setup.hidden = true;
-            signIn.hidden = false;
-          }
-          return;
+        if (!error) {
+          changePassword.reset();
+          passwordStatus.textContent = 'Senha alterada.';
+        } else if (error.code === 'reauthentication_needed') {
+          passwordStatus.textContent = 'Saia, entre novamente com sua senha atual e tente outra vez.';
+        } else if (error.code === 'same_password') {
+          passwordStatus.textContent = 'Escolha uma senha diferente da atual.';
+        } else {
+          passwordStatus.textContent = 'Não foi possível alterar a senha. Confira os requisitos e tente outra vez.';
         }
-        const {data:{session}} = await client.auth.getSession();
-        if (!session) throw new Error('session ended');
-        const {data,error:saveError} = await client.from('invoice_owner')
-          .update({password_ready:true}).eq('user_id',session.user.id).select('password_ready').maybeSingle();
-        if (saveError) throw saveError;
-        if (!data) {
-          const {data:current,error} = await client.from('invoice_owner')
-            .select('password_ready').eq('user_id',session.user.id).maybeSingle();
-          if (error || !current?.password_ready) throw new Error('setup incomplete');
-        }
-        savingPassword = false;
-        await checkAccess(session);
       } catch {
-        message.textContent = 'Não foi possível concluir a configuração da senha. Tente novamente.';
+        passwordStatus.textContent = 'Não foi possível conectar. Tente novamente.';
       } finally {
-        savingPassword = false;
         button.disabled = false;
       }
     };
